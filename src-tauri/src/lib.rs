@@ -43,6 +43,7 @@ struct Settings {
     save_dirs: HashMap<String, String>,
     fullscreen: bool,
     quit_combo: bool,
+    web_pad: bool,
 }
 
 #[tauri::command]
@@ -57,6 +58,7 @@ fn get_settings(app: AppHandle) -> Settings {
         save_dirs: cfg.save_dirs,
         fullscreen: cfg.fullscreen,
         quit_combo: cfg.quit_combo,
+        web_pad: cfg.web_pad,
     }
 }
 
@@ -665,6 +667,7 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
     match name.as_str() {
         "fullscreen" => cfg.fullscreen = value,
         "quit_combo" => cfg.quit_combo = value,
+        "web_pad" => cfg.web_pad = value,
         _ => return Err(format!("Option inconnue : {name}")),
     }
     config::save(&app, &cfg)

@@ -1,0 +1,801 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<!-- AetherPlay web controller: same protocol as the Android / iPhone apps
+     (android/PROTOCOL.md), served by AetherPlay on port 47820. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Manette">
+<meta name="theme-color" content="#0d0b14">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon.png">
+<title>AetherPlay · Manette</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #0d0b14; color: #fff;
+    font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
+    /* No zoom, scroll, selection, callout or tap flash, whatever the fingers do. */
+    touch-action: none; overscroll-behavior: none;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+  body { position: fixed; inset: 0; }
+  button, select, input { font: inherit; color: inherit; touch-action: manipulation; }
+  input { -webkit-user-select: text; user-select: text; font-size: 16px; /* 16px: iOS does not zoom on focus */ }
+
+  #connect {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 24px; overflow: auto; touch-action: pan-y;
+  }
+  .card {
+    width: min(420px, 100%); background: #17141f; border: 1px solid #2c2640; border-radius: 18px; padding: 22px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card h1 { margin: 0; font-size: 20px; }
+  .card p { margin: 0; color: #b9b3c9; font-size: 14px; line-height: 1.4; }
+  .card label { font-size: 13px; color: #b9b3c9; display: flex; flex-direction: column; gap: 6px; }
+  .card input {
+    background: #0d0b14; border: 1px solid #3a3352; border-radius: 10px; padding: 12px; outline: none; width: 100%;
+  }
+  .card input:focus { border-color: #8b5cf6; }
+  .pin { letter-spacing: 6px; text-align: center; font-size: 22px !important; font-variant-numeric: tabular-nums; }
+  .primary { background: #8b5cf6; border: 0; border-radius: 10px; padding: 12px; font-weight: 700; cursor: pointer; }
+  .primary:disabled { opacity: .5; }
+  .status { min-height: 18px; font-size: 13px; color: #b9b3c9; }
+  .status.err { color: #ff6b6b; }
+  .hint { font-size: 12px !important; color: #8d86a3 !important; }
+
+  #pad { position: fixed; top: 0; left: 0; overflow: hidden; }
+  #pad.rotated { transform-origin: top left; transform: rotate(90deg); }
+  #pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* Centered between the shoulder buttons (L / R sit in the top corners). */
+  #bar {
+    position: absolute; top: 6px; left: 50%; transform: translateX(-50%); max-width: 46%;
+    display: flex; align-items: center; gap: 6px; font-size: 13px; pointer-events: none;
+  }
+  #bar.wide { max-width: 94%; }
+  #bar > * { pointer-events: auto; }
+  #player { font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #8b5cf6; }
+  #title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; pointer-events: none; }
+  #warn { color: #ffa94d; font-size: 11px; pointer-events: none; }
+  .tb {
+    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 9px;
+    padding: 6px 10px; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  }
+  .tb.strong { font-weight: 700; background: #8b5cf6; border-color: #8b5cf6; }
+  .dot { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid #fff; display: inline-block; }
+  .hidden { display: none !important; }
+  #toast {
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.7);
+    padding: 6px 12px; border-radius: 999px; font-size: 12px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="connect">
+  <div class="card">
+    <h1>Manette AetherPlay</h1>
+    <p>Ce navigateur devient une manette pour AetherPlay, sur le même réseau Wi-Fi que l'ordinateur.</p>
+    <label>Nom de cette manette
+      <input id="name" maxlength="40" autocomplete="off" autocapitalize="words">
+    </label>
+    <label id="pinRow">Code affiché dans AetherPlay (Réglages › AetherPlay)
+      <input id="pin" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code">
+    </label>
+    <button id="go" class="primary">Se connecter</button>
+    <div id="status" class="status"></div>
+    <p class="hint" id="installHint"></p>
+  </div>
+</div>
+
+<div id="pad" class="hidden">
+  <canvas id="cv"></canvas>
+  <div id="bar">
+    <span id="player">—</span>
+    <span id="title"></span>
+    <span id="warn" class="hidden">Wi-Fi : menus seulement</span>
+    <!-- Normal -->
+    <button class="tb nrm" id="bFull" title="Plein écran">⛶</button>
+    <button class="tb nrm" id="bBack" title="Fond">🖼</button>
+    <button class="tb nrm" id="bEdit" title="Personnaliser">✎</button>
+    <button class="tb nrm hidden" id="bQuit" title="Quitter le jeu">✕</button>
+    <!-- Personnaliser -->
+    <button class="tb edt hidden" id="bStyle">Style</button>
+    <button class="tb edt hidden" id="bColor">Couleur <span class="dot" id="colorDot"></span></button>
+    <button class="tb edt hidden" id="bReset">Réinitialiser</button>
+    <button class="tb edt strong hidden" id="bOk">OK</button>
+  </div>
+  <div id="toast" class="hidden"></div>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- layouts
+// Same as the apps (ios/AetherPlay/Pad.swift, android …/pad/Layouts.kt).
+const B = { south: 0, east: 1, west: 2, north: 3, lb: 4, rb: 5, lt: 6, rt: 7, select: 8, start: 9, l3: 10, r3: 11,
+  up: 12, down: 13, left: 14, right: 15, home: 16 };
+const DARK = 0xFF2C2C36, WHITE = 0xFFFFFFFF;
+
+const btn = (id, label, x, y, r = 0.075, fill = DARK, text = WHITE) => ({ k: "b", id, label, x, y, r, fill, text, pill: false, axis: -1, val: 0 });
+const cBtn = (label, x, y, axis, val) => ({ k: "b", id: -1, label, x, y, r: 0.055, fill: 0xFFE2B93B, text: 0xFF1E2028, pill: false, axis, val });
+const pill = (id, label, x, y, fill = DARK) => ({ k: "b", id, label, x, y, r: 0.05, fill, text: WHITE, pill: true, axis: -1, val: 0 });
+const dpad = (x, y, r) => ({ k: "d", x, y, r });
+const stick = (axis, x, y, r, tint = 0xFF3A3A46) => ({ k: "s", axis, x, y, r, tint });
+
+const W4 = [WHITE, WHITE, WHITE, WHITE], D4 = [DARK, DARK, DARK, DARK];
+const XBOX = { l: ["A", "B", "X", "Y"], f: [0xFF2E9D4F, 0xFFD64545, 0xFF2F7FE0, 0xFFE0B21F], t: W4 };
+const NINTENDO = { l: ["B", "A", "Y", "X"], f: D4, t: W4 };
+const SNES = { l: ["B", "A", "Y", "X"], f: [0xFFE2B93B, 0xFFCF4A45, 0xFF3F9E4D, 0xFF3D63C9], t: W4 };
+const SONY = { l: ["✕", "○", "□", "△"], f: D4, t: [0xFF8FA8F5, 0xFFF0707A, 0xFFE68FD0, 0xFF52D3A8] };
+const DREAMCAST = { l: ["A", "B", "X", "Y"], f: [0xFFD9443F, 0xFF3C6FD1, 0xFFE8B930, 0xFF3CA55C], t: W4 };
+
+function face(f, x = 0.85, y = 0.44, gap = 0.085, r = 0.072) {
+  return [btn(B.south, f.l[0], x, y + gap * 1.6, r, f.f[0], f.t[0]), btn(B.east, f.l[1], x + gap, y, r, f.f[1], f.t[1]),
+    btn(B.west, f.l[2], x - gap, y, r, f.f[2], f.t[2]), btn(B.north, f.l[3], x, y - gap * 1.6, r, f.f[3], f.t[3])];
+}
+function shoulders(lb, rb, lt, rt) {
+  const o = [];
+  if (lt) o.push(pill(B.lt, lt, 0.07, 0.09));
+  if (lb) o.push(pill(B.lb, lb, lt ? 0.2 : 0.09, 0.09));
+  if (rb) o.push(pill(B.rb, rb, rt ? 0.8 : 0.91, 0.09));
+  if (rt) o.push(pill(B.rt, rt, 0.93, 0.09));
+  return o;
+}
+function center(select, start, home) {
+  const o = [];
+  if (select) o.push(pill(B.select, select, 0.4, 0.9));
+  if (home) o.push(btn(B.home, home, 0.5, 0.9, 0.045));
+  if (start) o.push(pill(B.start, start, 0.6, 0.9));
+  return o;
+}
+const sticksHigh = () => [stick(0, 0.15, 0.42, 0.16), dpad(0.31, 0.78, 0.14), stick(2, 0.68, 0.78, 0.14)];
+const sticksLow = () => [dpad(0.15, 0.42, 0.17), stick(0, 0.33, 0.78, 0.14), stick(2, 0.67, 0.78, 0.14)];
+const defDpad = () => dpad(0.17, 0.58, 0.17);
+const body = (shape, main, second, accent) => ({ shape, main, second: second ?? main, accent: accent ?? main });
+const L = (title, bg, accent, controls, b = body("none", 0)) => ({ title, bg, accent, controls, body: b, screen: null });
+
+const xboxLike = (t, bg = 0xFF15181D, b = 0xFF2A2D33) =>
+  L(t, bg, 0xFF2E9D4F, [...sticksHigh(), ...face(XBOX), ...shoulders("LB", "RB", "LT", "RT"), ...center("◧", "≡", "⌂")], body("handles", b, 0xFF1E2024));
+const sonyL = (t, home, bg = 0xFF1B1F2B, b = 0xFF1E1F26, panel = 0xFF15161B) =>
+  L(t, bg, 0xFF8FA8F5, [...sticksLow(), ...face(SONY), ...shoulders("L1", "R1", "L2", "R2"), ...center("SELECT", "START", home ? "PS" : null)], body("handles", b, panel));
+const two = (t, bg, accent, b, a, fill, l, r, bd = body("none", 0)) =>
+  L(t, bg, accent, [defDpad(), btn(B.south, b, 0.76, 0.64, 0.085, fill), btn(B.east, a, 0.9, 0.52, 0.085, fill), ...shoulders(l, r), ...center("SELECT", "START")], bd);
+
+const menuLayout = () => L("AetherPlay", 0xFF0D0B14, 0xFF8B5CF6, [defDpad(), stick(2, 0.68, 0.78, 0.12), ...face(XBOX), ...shoulders("LB", "RB"), ...center("◧", "≡")]);
+
+function baseLayout(p) {
+  switch (p || "") {
+    case "": return menuLayout();
+    case "nes": case "famicom": return two("NES", 0xFF26262B, 0xFFD13B3B, "B", "A", 0xFFC83737, null, null, body("brick", 0xFFBDBDC2, 0xFF1E1E21, 0xFFC83737));
+    case "snes": case "sfam": return L("Super Nintendo", 0xFF2A2735, 0xFF7B68D9, [defDpad(), ...face(SNES), ...shoulders("L", "R"), ...center("SELECT", "START")], body("dogbone", 0xFFCFCDD6, 0xFFB4B0C2, 0xFF9C94BE));
+    case "n64": return L("Nintendo 64", 0xFF1E2028, 0xFF2F6FDB, [dpad(0.1, 0.34, 0.11), stick(0, 0.25, 0.66, 0.16),
+      btn(B.south, "A", 0.8, 0.72, 0.09, 0xFF2F6FDB), btn(B.west, "B", 0.69, 0.58, 0.075, 0xFF2E9D4F),
+      cBtn("▲", 0.87, 0.26, 3, -1), cBtn("▼", 0.87, 0.48, 3, 1), cBtn("◀", 0.8, 0.37, 2, -1), cBtn("▶", 0.94, 0.37, 2, 1),
+      pill(B.lt, "Z", 0.36, 0.3), ...shoulders("L", "R"), ...center(null, "START")], body("trident", 0xFF8E8E97, 0xFF6C6C75));
+    case "gb": return two("Game Boy", 0xFF2B2E26, 0xFF9BBC0F, "B", "A", 0xFF8E2A5C, null, null, body("handheld", 0xFFC9C5BA, 0xFF8BAC0F));
+    case "gbc": return two("Game Boy Color", 0xFF2A2338, 0xFF8E5CD9, "B", "A", 0xFF8E2A5C, null, null, body("handheld", 0xFF6B4FA0, 0xFF9EB8A0));
+    case "gba": return two("Game Boy Advance", 0xFF27234A, 0xFF5B54C9, "B", "A", 0xFF3A3480, "L", "R", body("handheld", 0xFF4B44A8, 0xFF9AA6C0));
+    case "nds": return L("Nintendo DS", 0xFF22242A, 0xFFB8BCC6, [defDpad(), ...face(NINTENDO), ...shoulders("L", "R"), ...center("SELECT", "START")], body("handheld", 0xFF3A3D45, 0xFF5B6270));
+    case "3ds": case "n3ds": return L("Nintendo 3DS", 0xFF2A1F22, 0xFFD6404B, [stick(0, 0.15, 0.4, 0.14), dpad(0.17, 0.78, 0.13),
+      ...face(NINTENDO), ...shoulders("L", "R", "ZL", "ZR"), ...center("SELECT", "START", "⌂")], body("handheld", 0xFF8E1F2A, 0xFF5B6270));
+    case "switch": return L("Nintendo Switch", 0xFF1A1A20, 0xFFFF4554, [...sticksHigh(), ...face(NINTENDO), ...shoulders("L", "R", "ZL", "ZR"), ...center("−", "+", "⌂")], body("joycons", 0xFF00A8D6, 0xFFE8424F, 0xFF2B2B33));
+    case "switch-2": return L("Nintendo Switch 2", 0xFF16181F, 0xFF4FA3FF, [...sticksHigh(), ...face(NINTENDO), ...shoulders("L", "R", "ZL", "ZR"), ...center("−", "+", "⌂")], body("joycons", 0xFF2E3139, 0xFF2E3139, 0xFF4FA3FF));
+    case "wiiu": return L("Wii U", 0xFF1B2228, 0xFF1FA7D9, [...sticksHigh(), ...face(NINTENDO), ...shoulders("L", "R", "ZL", "ZR"), ...center("−", "+", "⌂")], body("handheld", 0xFFE4E6E8, 0xFF3A4652));
+    case "ngc": case "wii": return L(p === "ngc" ? "GameCube" : "Wii", 0xFF2E2655, 0xFF7E6BE0, [stick(0, 0.15, 0.42, 0.16), dpad(0.3, 0.8, 0.12), stick(2, 0.68, 0.8, 0.12, 0xFFB89A1E),
+      btn(B.south, "A", 0.83, 0.52, 0.1, 0xFF2E9D4F), btn(B.west, "B", 0.71, 0.62, 0.065, 0xFFD64545),
+      btn(B.east, "X", 0.92, 0.42, 0.065, 0xFF8A8A96), btn(B.north, "Y", 0.8, 0.3, 0.065, 0xFF8A8A96),
+      ...shoulders(null, "Z", "L", "R"), ...center(null, "START")], body("handles", 0xFF4B3F8F, 0xFF3A3070));
+    case "genesis-slash-megadrive": return L("Mega Drive", 0xFF3B3B42, 0xFFD32F2F, [defDpad(), btn(B.west, "A", 0.7, 0.66, 0.07), btn(B.south, "B", 0.81, 0.6, 0.07),
+      btn(B.east, "C", 0.92, 0.54, 0.07), ...center(null, "START")], body("dogbone", 0xFF141416, 0xFF242428, 0xFF242428));
+    case "sms": return two("Master System", 0xFF181818, 0xFFD32F2F, "1", "2", DARK, null, null, body("brick", 0xFF1F1F22, 0xFF151517, 0xFFD32F2F));
+    case "gamegear": return two("Game Gear", 0xFF181818, 0xFFD32F2F, "1", "2", DARK, null, null, body("handheld", 0xFF1F1F22, 0xFF3A4652));
+    case "turbografx16--1": return two("PC Engine", 0xFF1C1C22, 0xFFE07B1F, "II", "I", DARK, null, null, body("brick", 0xFFE2E2E4, 0xFF26262A, 0xFFE07B1F));
+    case "saturn": return L("Saturn", 0xFF24242C, 0xFF9AA0B5, [defDpad(), btn(B.south, "A", 0.7, 0.66, 0.065), btn(B.east, "B", 0.81, 0.6, 0.065),
+      btn(B.rb, "C", 0.92, 0.54, 0.065), btn(B.west, "X", 0.7, 0.46, 0.055), btn(B.north, "Y", 0.81, 0.4, 0.055), btn(B.lb, "Z", 0.92, 0.34, 0.055),
+      ...shoulders(null, null, "L", "R"), ...center(null, "START")], body("dogbone", 0xFF3A3A44, 0xFF2C2C34, 0xFF4A4A56));
+    case "dc": return L("Dreamcast", 0xFF1F2830, 0xFFF57C00, [...sticksHigh().slice(0, 2), ...face(DREAMCAST), ...shoulders(null, null, "L", "R"), ...center(null, "START")], body("handles", 0xFFE6E6E8, 0xFF3A4652));
+    case "neogeoaes": case "arcade": return L(p === "arcade" ? "Arcade" : "Neo Geo", 0xFF141414, 0xFFE53935, [stick(0, 0.2, 0.58, 0.18),
+      btn(B.south, "A", 0.64, 0.68, 0.075, 0xFFD64545), btn(B.east, "B", 0.75, 0.6, 0.075, 0xFFE0B21F),
+      btn(B.west, "C", 0.84, 0.5, 0.075, 0xFF2E9D4F), btn(B.north, "D", 0.91, 0.39, 0.075, 0xFF2F7FE0), ...center("COIN", "START")], body("panel", 0xFF1A1A1D, 0xFF101012, 0xFFE53935));
+    case "atari2600": return L("Atari 2600", 0xFF2E2118, 0xFFE0662F, [stick(0, 0.2, 0.58, 0.18), btn(B.south, "FIRE", 0.82, 0.58, 0.11, 0xFFC62828), ...center("SELECT", "RESET")], body("panel", 0xFF5A3A24, 0xFF1A1512, 0xFFE0662F));
+    case "psx": return sonyL("PlayStation", false, undefined, 0xFFBDBDC3, 0xFFA4A4AC);
+    case "ps2": return sonyL("PlayStation 2", false);
+    case "ps3": return sonyL("PlayStation 3", true);
+    case "ps4--1": return sonyL("PlayStation 4", true, 0xFF141B2B);
+    case "psvita": return L("PS Vita", 0xFF181C26, 0xFF8FA8F5, [...sticksLow(), ...face(SONY), ...shoulders("L", "R"), ...center("SELECT", "START", "PS")], body("handheld", 0xFF1E1F26, 0xFF3A4652));
+    case "psp": return L("PSP", 0xFF1A1A1F, 0xFF8FA8F5, [dpad(0.15, 0.42, 0.17), stick(0, 0.16, 0.82, 0.11), ...face(SONY), ...shoulders("L", "R"), ...center("SELECT", "START", "⌂")], body("handheld", 0xFF1E1F26, 0xFF3A4652));
+    case "xbox": return xboxLike("Xbox", 0xFF121A12);
+    case "xbox360": return xboxLike("Xbox 360", 0xFF15191D, 0xFFE4E5E8);
+    default: return xboxLike("Manette");
+  }
+}
+
+function layoutFor(p, screen) {
+  const base = baseLayout(p);
+  if (!screen) return base;
+  if (p === "nds" || p === "3ds" || p === "n3ds") base.screen = { x0: 0.27, y0: 0.12, x1: 0.72, y1: 0.84 };
+  if (p === "wiiu") {
+    base.controls = [stick(0, 0.1, 0.36, 0.13), dpad(0.1, 0.76, 0.12), stick(2, 0.9, 0.78, 0.11),
+      ...face(NINTENDO, 0.88, 0.36, 0.065, 0.065), ...shoulders("L", "R", "ZL", "ZR"), ...center("−", "+", "⌂")];
+    base.screen = { x0: 0.2, y0: 0.14, x1: 0.77, y1: 0.84 };
+  }
+  return base;
+}
+
+// ---------------------------------------------------------------- Personnaliser
+const STYLES = ["original", "contrast", "outline"];
+const STYLE_LABEL = { original: "Origine", contrast: "Contraste élevé", outline: "Contour" };
+const COLORS = [null, 0xFFF2F2F5, 0xFFFFD43B, 0xFFFF8A00, 0xFFE03131, 0xFFE64980, 0xFF7048E8, 0xFF1C7ED6, 0xFF0CA678, 0xFF2C2C36];
+
+function textOn(fill) {
+  const r = (fill >>> 16) & 255, g = (fill >>> 8) & 255, b = fill & 255;
+  return r * 299 + g * 587 + b * 114 > 150000 ? 0xFF111114 : WHITE;
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const radiusOf = (c) => (c.k === "b" && c.pill ? c.r * 2.3 : c.r);
+
+function tweaked(layout, tweaks) {
+  const out = { ...layout };
+  out.controls = layout.controls.map((c, i) => {
+    const t = tweaks[i];
+    if (!t) return c;
+    const n = { ...c, x: clamp(c.x + (t.dx || 0), 0.02, 0.98), y: clamp(c.y + (t.dy || 0), 0.04, 0.96), r: c.r * (t.scale || 1) };
+    if (t.color != null) {
+      if (n.k === "b") { n.fill = t.color; n.text = textOn(t.color); }
+      if (n.k === "s") n.tint = t.color;
+    }
+    return n;
+  });
+  return out;
+}
+const tweakKey = (layout) => "aep.layout:" + layout.title;
+function loadTweaks(layout) { try { return JSON.parse(localStorage.getItem(tweakKey(layout))) || {}; } catch { return {}; } }
+function saveTweaks(layout, t) {
+  if (Object.keys(t).length) localStorage.setItem(tweakKey(layout), JSON.stringify(t));
+  else localStorage.removeItem(tweakKey(layout));
+}
+
+// ---------------------------------------------------------------- state
+const S = {
+  ws: null, paired: false, triedUrlPin: false, closing: false,
+  player: 0, game: null, cover: null, screen: null, frame: null, wifiInput: true,
+  base: menuLayout(), tweaks: {}, layout: null,
+  style: localStorage.getItem("aep.style") || "original",
+  backdrop: localStorage.getItem("aep.backdrop") || "controller",
+  editing: false, selected: -1,
+  // Fingers: pointerId -> {x, y} in pad coordinates.
+  active: new Map(), owners: new Map(), stylus: null,
+  pressed: 0, axisDown: new Set(), sticks: {}, lastSent: "",
+  size: { w: 1, h: 1 }, rotated: false, dirty: true,
+};
+S.tweaks = loadTweaks(S.base);
+S.layout = tweaked(S.base, S.tweaks);
+
+const $ = (id) => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+const urlPin = new URLSearchParams(location.search).get("pin");
+
+function defaultName() {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return "iPhone (web)";
+  if (/iPad|Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return "iPad (web)";
+  if (/Android/.test(ua)) return "Android (web)";
+  return "Navigateur";
+}
+$("name").value = localStorage.getItem("aep.name") || defaultName();
+if (urlPin) $("pin").value = urlPin;
+const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || navigator.standalone;
+$("installHint").textContent = standalone ? "" : ios
+  ? "Astuce : Partager › « Sur l'écran d'accueil » pour l'ouvrir en plein écran, comme une app."
+  : "Astuce : menu du navigateur › « Ajouter à l'écran d'accueil » pour l'ouvrir en plein écran.";
+
+function status(text, err) { const s = $("status"); s.textContent = text; s.classList.toggle("err", !!err); }
+let toastTimer = 0;
+function toast(text, ms = 2500) {
+  const t = $("toast"); t.textContent = text; t.classList.remove("hidden");
+  clearTimeout(toastTimer); if (ms) toastTimer = setTimeout(() => t.classList.add("hidden"), ms);
+}
+
+// ---------------------------------------------------------------- connection
+function connect(pin) {
+  if (S.ws && S.ws.readyState <= 1) S.ws.close();
+  const name = ($("name").value.trim() || defaultName()).slice(0, 40);
+  localStorage.setItem("aep.name", name);
+  const ws = new WebSocket(`ws://${location.host}/phone`);
+  ws.binaryType = "blob";
+  S.ws = ws;
+  ws.onopen = () => {
+    const hello = { t: "hello", v: 1, name };
+    const token = localStorage.getItem("aep.token");
+    if (pin) hello.pin = pin; else if (token) hello.token = token;
+    ws.send(JSON.stringify(hello));
+  };
+  ws.onmessage = (e) => (typeof e.data === "string" ? onText(JSON.parse(e.data)) : onFrame(e.data));
+  ws.onclose = () => {
+    if (S.ws !== ws) return;
+    if (S.paired) { toast("Connexion perdue, reconnexion…", 0); setTimeout(() => S.ws === ws && connect(), 1500); }
+    else status("Impossible de joindre AetherPlay. Vérifie le Wi-Fi.", true);
+  };
+}
+
+function onText(m) {
+  switch (m.t) {
+    case "pin":
+      if (urlPin && !S.triedUrlPin) { S.triedUrlPin = true; connect(urlPin); return; }
+      S.paired = false; showConnect(); status("Tape le code affiché dans AetherPlay.");
+      break;
+    case "denied":
+      S.paired = false; showConnect(); status(m.reason || "Code incorrect", true);
+      break;
+    case "welcome":
+      if (m.token) localStorage.setItem("aep.token", m.token);
+      if (urlPin) history.replaceState(null, "", location.pathname);
+      S.paired = true; $("toast").classList.add("hidden");
+      showPad(); toast("Connecté à " + (m.server || "AetherPlay"));
+      break;
+    case "player": S.player = m.n || 0; refreshBar(); break;
+    case "virtual": case "route":
+      if ("ok" in m) S.wifiInput = !!m.ok; refreshBar(); break;
+    case "game":
+      S.game = { platform: m.platform, name: m.name };
+      S.cover = null;
+      if (m.cover) { const img = new Image(); img.onload = () => { S.cover = img; S.dirty = true; }; img.src = "data:image/jpeg;base64," + m.cover; }
+      setBase(); break;
+    case "idle": S.game = null; S.cover = null; S.screen = null; S.frame = null; setBase(); break;
+    case "screen":
+      S.screen = m.on ? { w: m.w || 256, h: m.h || 192 } : null;
+      if (!m.on) S.frame = null;
+      setBase(); break;
+  }
+}
+
+async function onFrame(blob) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    if (S.frame && S.frame.close) S.frame.close();
+    S.frame = bmp; S.dirty = true;
+  } catch { /* skipped image */ }
+}
+
+function send(obj) { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(obj)); }
+
+function setBase() {
+  const base = layoutFor(S.game ? S.game.platform : null, !!S.screen);
+  if (base.title !== S.base.title) { S.tweaks = loadTweaks(base); S.selected = -1; }
+  S.base = base;
+  S.layout = tweaked(S.base, S.tweaks);
+  releaseAll();
+  refreshBar();
+}
+
+// ---------------------------------------------------------------- screens
+function showConnect() { $("connect").classList.remove("hidden"); $("pad").classList.add("hidden"); }
+function showPad() { $("connect").classList.add("hidden"); $("pad").classList.remove("hidden"); resize(); }
+
+$("go").addEventListener("click", () => {
+  const pin = $("pin").value.replace(/\D/g, "");
+  status("Connexion…");
+  connect(pin.length === 6 ? pin : null);
+});
+$("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("go").click(); });
+
+function refreshBar() {
+  $("player").textContent = S.player > 0 ? "J" + S.player : "—";
+  $("player").style.background = css(S.layout.accent);
+  $("title").textContent = S.game ? S.game.name : S.layout.title;
+  $("warn").classList.toggle("hidden", S.wifiInput);
+  document.querySelectorAll(".nrm").forEach((e) => e.classList.toggle("hidden", S.editing));
+  document.querySelectorAll(".edt").forEach((e) => e.classList.toggle("hidden", !S.editing));
+  $("bQuit").classList.toggle("hidden", S.editing || !S.game);
+  $("bFull").classList.toggle("hidden", S.editing || !document.documentElement.requestFullscreen || standalone);
+  $("bar").classList.toggle("wide", S.editing);
+  $("bBack").textContent = S.backdrop === "controller" ? "🖼" : "🎮";
+  if (S.editing) {
+    const sel = S.selected >= 0 && S.selected < S.layout.controls.length ? S.selected : -1;
+    const t = sel >= 0 ? S.tweaks[sel] || {} : null;
+    $("bStyle").textContent = sel >= 0 ? "Style : " + (t.style ? STYLE_LABEL[t.style] : "comme les autres") : "Style : " + STYLE_LABEL[S.style];
+    $("bColor").classList.toggle("hidden", sel < 0 || S.layout.controls[sel].k === "d");
+    $("colorDot").style.background = t && t.color != null ? css(t.color) : "transparent";
+  }
+  S.dirty = true;
+}
+
+$("bEdit").addEventListener("click", () => { S.editing = true; S.selected = -1; releaseAll(); refreshBar(); });
+$("bOk").addEventListener("click", () => { S.editing = false; S.selected = -1; edit.clear(); refreshBar(); });
+$("bReset").addEventListener("click", () => {
+  if (S.selected >= 0) delete S.tweaks[S.selected]; else S.tweaks = {};
+  saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.base, S.tweaks); refreshBar();
+});
+$("bStyle").addEventListener("click", () => {
+  if (S.selected >= 0) {
+    const order = [null, ...STYLES], t = { ...(S.tweaks[S.selected] || {}) };
+    t.style = order[(order.indexOf(t.style ?? null) + 1) % order.length];
+    S.tweaks[S.selected] = t; saveTweaks(S.base, S.tweaks);
+  } else {
+    S.style = STYLES[(STYLES.indexOf(S.style) + 1) % STYLES.length];
+    localStorage.setItem("aep.style", S.style);
+  }
+  refreshBar();
+});
+$("bColor").addEventListener("click", () => {
+  if (S.selected < 0) return;
+  const t = { ...(S.tweaks[S.selected] || {}) };
+  const next = COLORS[(COLORS.indexOf(t.color ?? null) + 1) % COLORS.length];
+  t.color = next;
+  if (next != null) t.style = "original"; // a colour shows with the Origine style
+  S.tweaks[S.selected] = t; saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.base, S.tweaks); refreshBar();
+});
+$("bBack").addEventListener("click", () => {
+  S.backdrop = S.backdrop === "controller" ? "cover" : "controller";
+  localStorage.setItem("aep.backdrop", S.backdrop); refreshBar();
+});
+$("bQuit").addEventListener("click", () => { if (confirm("Quitter le jeu ?")) send({ t: "quit" }); });
+$("bFull").addEventListener("click", () => goFullscreen());
+
+function goFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return;
+  el.requestFullscreen({ navigationUI: "hide" }).then(() => screen.orientation?.lock?.("landscape").catch(() => {})).catch(() => {});
+}
+
+// ---------------------------------------------------------------- geometry
+function resize() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  // Portrait (or orientation locked): the controller is turned, always landscape.
+  S.rotated = vh > vw;
+  const w = S.rotated ? vh : vw, h = S.rotated ? vw : vh;
+  const pad = $("pad");
+  pad.classList.toggle("rotated", S.rotated);
+  pad.style.width = w + "px"; pad.style.height = h + "px";
+  pad.style.left = S.rotated ? vw + "px" : "0px";
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  S.size = { w, h };
+  releaseAll();
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 200));
+
+/** Client coordinates -> pad coordinates. */
+function toPad(e) {
+  return S.rotated ? { x: e.clientY, y: window.innerWidth - e.clientX } : { x: e.clientX, y: e.clientY };
+}
+const pt = (c) => ({ x: c.x * S.size.w, y: c.y * S.size.h });
+
+function screenRect(area, img) {
+  const { w, h } = S.size;
+  const aw = (area.x1 - area.x0) * w, ah = (area.y1 - area.y0) * h;
+  const sc = Math.min(aw / img.w, ah / img.h), iw = img.w * sc, ih = img.h * sc;
+  return { x: area.x0 * w + (aw - iw) / 2, y: area.y0 * h + (ah - ih) / 2, w: iw, h: ih };
+}
+function imageRect() { return S.layout.screen && S.screen ? screenRect(S.layout.screen, S.screen) : null; }
+
+function hitButton(c, p) {
+  const q = pt(c), r = c.r * S.size.h;
+  if (c.pill) return Math.abs(p.x - q.x) <= r * 2.4 && Math.abs(p.y - q.y) <= r * 1.5;
+  return Math.hypot(p.x - q.x, p.y - q.y) <= r * 1.3;
+}
+function dpadBits(c, p) {
+  const q = pt(c), r = c.r * S.size.h, dx = p.x - q.x, dy = p.y - q.y;
+  if (Math.hypot(dx, dy) > r * 1.3) return 0;
+  const dead = r * 0.28;
+  let bits = 0;
+  if (dy < -dead) bits |= 1 << B.up;
+  if (dy > dead) bits |= 1 << B.down;
+  if (dx < -dead) bits |= 1 << B.left;
+  if (dx > dead) bits |= 1 << B.right;
+  return bits;
+}
+function controlAt(p) {
+  let best = -1, bd = Infinity;
+  S.layout.controls.forEach((c, i) => { const q = pt(c), d = Math.hypot(p.x - q.x, p.y - q.y); if (d < bd) { bd = d; best = i; } });
+  return best >= 0 && bd <= radiusOf(S.layout.controls[best]) * S.size.h * 1.4 ? best : -1;
+}
+
+// ---------------------------------------------------------------- touch
+// Every browser gesture is blocked on the pad (zoom, double-tap zoom, scroll,
+// pull-to-refresh, long-press menu, text selection); only the buttons of the
+// top bar and the connection form keep their default behaviour.
+const interactive = (t) => t instanceof Element && t.closest("button, input, select, label, #connect");
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+  document.addEventListener(type, (e) => { if (!interactive(e.target) || e.touches.length > 1) e.preventDefault(); }, { passive: false });
+}
+for (const type of ["gesturestart", "gesturechange", "gestureend", "dblclick", "contextmenu", "selectstart", "dragstart"]) {
+  document.addEventListener(type, (e) => { if (!(type === "selectstart" && e.target instanceof HTMLInputElement)) e.preventDefault(); }, { passive: false });
+}
+document.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+
+const edit = new Map(); // edit mode: pointerId -> {x, y}
+let editStart = null;   // {tweak, p0, dist0}
+
+cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  try { cv.setPointerCapture(e.pointerId); } catch { /* ok */ }
+  if (!document.fullscreenElement && !ios && !standalone) goFullscreen();
+  const p = toPad(e);
+  if (S.editing) return editDown(e.pointerId, p);
+  S.active.set(e.pointerId, p);
+  const r = imageRect();
+  if (S.stylus == null && r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
+    S.stylus = e.pointerId; sendTouch(p, true); return;
+  }
+  for (const c of S.layout.controls) {
+    if (c.k === "s") { const q = pt(c); if (Math.hypot(p.x - q.x, p.y - q.y) <= c.r * S.size.h * 1.35) { S.owners.set(e.pointerId, c.axis); break; } }
+  }
+  recompute();
+}, { passive: false });
+
+cv.addEventListener("pointermove", (e) => {
+  e.preventDefault();
+  const p = toPad(e);
+  if (S.editing) return editMove(e.pointerId, p);
+  if (!S.active.has(e.pointerId)) return;
+  S.active.set(e.pointerId, p);
+  if (S.stylus === e.pointerId) return sendTouch(p, true);
+  recompute();
+}, { passive: false });
+
+function pointerEnd(e) {
+  if (S.editing) return editUp(e.pointerId);
+  if (!S.active.has(e.pointerId)) return;
+  if (S.stylus === e.pointerId) { sendTouch(toPad(e), false); S.stylus = null; }
+  S.active.delete(e.pointerId); S.owners.delete(e.pointerId);
+  recompute();
+}
+cv.addEventListener("pointerup", pointerEnd);
+cv.addEventListener("pointercancel", pointerEnd);
+cv.addEventListener("lostpointercapture", pointerEnd);
+
+/** Nothing pressed (layout change, app hidden, lost focus): no stuck button. */
+function releaseAll() {
+  if (S.stylus != null) { send({ t: "touch", x: 0, y: 0, down: false }); S.stylus = null; }
+  S.active.clear(); S.owners.clear(); edit.clear(); editStart = null;
+  recompute();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) releaseAll();
+  else if (S.paired && (!S.ws || S.ws.readyState > 1)) connect();
+});
+window.addEventListener("blur", releaseAll);
+window.addEventListener("pagehide", releaseAll);
+
+function sendTouch(p, down) {
+  const r = imageRect();
+  if (!r) return;
+  send({ t: "touch", x: clamp((p.x - r.x) / r.w, 0, 1), y: clamp((p.y - r.y) / r.h, 0, 1), down });
+}
+
+function recompute() {
+  let buttons = 0;
+  const axes = [0, 0, 0, 0], sticks = {}, axisHits = new Set();
+  const controls = S.layout.controls;
+  for (const [id, p] of S.active) {
+    if (id === S.stylus) continue;
+    const axis = S.owners.get(id);
+    if (axis != null) {
+      const c = controls.find((c) => c.k === "s" && c.axis === axis);
+      if (c) {
+        const q = pt(c), rad = c.r * S.size.h;
+        let dx = (p.x - q.x) / rad, dy = (p.y - q.y) / rad;
+        const len = Math.hypot(dx, dy);
+        if (len > 1) { dx /= len; dy /= len; }
+        axes[axis] = dx; axes[axis + 1] = dy; sticks[axis] = { x: dx, y: dy };
+        continue;
+      }
+    }
+    controls.forEach((c, i) => {
+      if (c.k === "b" && hitButton(c, p)) {
+        if (c.axis >= 0) { axes[c.axis] = c.val; axisHits.add(i); } else if (c.id >= 0) buttons |= 1 << c.id;
+      } else if (c.k === "d") buttons |= dpadBits(c, p);
+    });
+  }
+  const fresh = (buttons & ~S.pressed) !== 0 || [...axisHits].some((i) => !S.axisDown.has(i));
+  if (fresh && navigator.vibrate) navigator.vibrate(12);
+  S.pressed = buttons; S.axisDown = axisHits; S.sticks = sticks; S.dirty = true;
+  const a = axes.map((v) => Math.round(v * 1000) / 1000);
+  const msg = JSON.stringify({ t: "pad", b: buttons >>> 0, a, bt: false });
+  if (msg !== S.lastSent) { S.lastSent = msg; if (S.ws && S.ws.readyState === 1) S.ws.send(msg); }
+}
+// Keep-alive (also resends the state, should a message have been missed).
+setInterval(() => { if (S.ws && S.ws.readyState === 1 && S.paired) S.ws.send(S.lastSent || JSON.stringify({ t: "pad", b: 0, a: [0, 0, 0, 0], bt: false })); }, 3000);
+
+// Personnaliser: one finger moves the selected control, two fingers resize it.
+function editDown(id, p) {
+  edit.set(id, p);
+  if (edit.size === 1) {
+    S.selected = controlAt(p);
+    editStart = S.selected >= 0 ? { tweak: { dx: 0, dy: 0, scale: 1, ...(S.tweaks[S.selected] || {}) }, p0: p } : null;
+  } else if (edit.size === 2 && S.selected >= 0) {
+    const [a, b] = [...edit.values()];
+    editStart = { tweak: { dx: 0, dy: 0, scale: 1, ...(S.tweaks[S.selected] || {}) }, dist0: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+  }
+  refreshBar();
+}
+function editMove(id, p) {
+  if (!edit.has(id)) return;
+  edit.set(id, p);
+  if (S.selected < 0 || !editStart) return;
+  const t = { ...editStart.tweak };
+  if (edit.size >= 2 && editStart.dist0) {
+    const [a, b] = [...edit.values()];
+    t.scale = clamp(editStart.tweak.scale * (Math.hypot(a.x - b.x, a.y - b.y) / editStart.dist0), 0.5, 2.2);
+  } else if (editStart.p0) {
+    t.dx = editStart.tweak.dx + (p.x - editStart.p0.x) / S.size.w;
+    t.dy = editStart.tweak.dy + (p.y - editStart.p0.y) / S.size.h;
+  }
+  S.tweaks[S.selected] = t;
+  S.layout = tweaked(S.base, S.tweaks); S.dirty = true;
+}
+function editUp(id) {
+  edit.delete(id);
+  if (S.selected >= 0) saveTweaks(S.base, S.tweaks);
+  // A finger left: continue moving from where the other one is.
+  if (edit.size === 1 && S.selected >= 0) editStart = { tweak: { dx: 0, dy: 0, scale: 1, ...(S.tweaks[S.selected] || {}) }, p0: [...edit.values()][0] };
+  else if (!edit.size) editStart = null;
+}
+
+// ---------------------------------------------------------------- drawing
+function css(argb, alpha) {
+  const a = alpha ?? ((argb >>> 24) & 255) / 255;
+  return `rgba(${(argb >>> 16) & 255},${(argb >>> 8) & 255},${argb & 255},${a})`;
+}
+function lighter(argb) {
+  const ch = (s) => { const v = ((argb >>> s) & 255) / 255; return Math.round((v + (1 - v) * 0.35) * 255); };
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+function rr(x, y, w, h, r) {
+  const p = new Path2D(); r = Math.max(0, Math.min(r, w / 2, h / 2));
+  p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r);
+  p.arcTo(x, y + h, x, y, r); p.arcTo(x, y, x + w, y, r); p.closePath();
+  return p;
+}
+function disc(x, y, r) { const p = new Path2D(); p.arc(x, y, Math.max(0, r), 0, Math.PI * 2); return p; }
+function text(t, x, y, size, color) {
+  ctx.fillStyle = color; ctx.font = `700 ${Math.max(6, size)}px -apple-system, system-ui, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t, x, y + size * 0.05);
+}
+
+function drawBody(b) {
+  const { w, h } = S.size;
+  const R = (l, t, r, bt, rad) => rr(l * w, t * h, (r - l) * w, (bt - t) * h, rad * h);
+  const D = (x, y, r) => disc(x * w, y * h, r * h);
+  const U = (parts) => { const p = new Path2D(); parts.forEach((q) => p.addPath(q)); return p; };
+  const shape = (p, color, rim = true) => {
+    ctx.save(); ctx.translate(0, 0.015 * h); ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill(p, "nonzero"); ctx.restore();
+    ctx.fillStyle = color; ctx.fill(p, "nonzero");
+    if (rim) { ctx.strokeStyle = "rgba(255,255,255,.1)"; ctx.lineWidth = 1.5; ctx.stroke(p); }
+  };
+  const fill = (p, color) => { ctx.fillStyle = color; ctx.fill(p, "nonzero"); };
+  const main = css(b.main), second = css(b.second), accent = css(b.accent);
+  switch (b.shape) {
+    case "dogbone":
+      shape(U([D(0.2, 0.6, 0.38), D(0.8, 0.6, 0.38), R(0.2, 0.3, 0.8, 0.94, 0.2)]), main, false);
+      fill(R(0.36, 0.4, 0.64, 0.8, 0.12), second); fill(D(0.84, 0.56, 0.3), accent); fill(D(0.17, 0.58, 0.24), css(b.second, 0.6));
+      break;
+    case "brick":
+      shape(R(0.03, 0.2, 0.97, 0.98, 0.08), main); fill(R(0.06, 0.3, 0.94, 0.93, 0.05), second);
+      for (let i = 0; i < 3; i++) { ctx.fillStyle = accent; ctx.fillRect(0.42 * w, (0.42 + i * 0.08) * h, 0.16 * w, 0.025 * h); }
+      break;
+    case "trident":
+      shape(U([R(0.03, 0.18, 0.97, 0.6, 0.2), R(0.03, 0.4, 0.16, 0.98, 0.07), R(0.18, 0.4, 0.33, 0.98, 0.07), R(0.64, 0.4, 0.97, 0.98, 0.12)]), main, false);
+      fill(R(0.4, 0.26, 0.6, 0.5, 0.1), second);
+      break;
+    case "handles":
+      shape(U([R(0.05, 0.18, 0.95, 0.66, 0.24), D(0.19, 0.7, 0.29), D(0.81, 0.7, 0.29), R(0.28, 0.45, 0.72, 0.92, 0.18)]), main, false);
+      fill(R(0.4, 0.26, 0.6, 0.56, 0.1), second);
+      break;
+    case "joycons":
+      fill(R(0.38, 0.22, 0.62, 0.94, 0.04), "#15161a"); fill(R(0.4, 0.27, 0.6, 0.89, 0.02), "#26282e");
+      shape(R(0.02, 0.17, 0.4, 0.98, 0.3), main); shape(R(0.6, 0.17, 0.98, 0.98, 0.3), second);
+      ctx.fillStyle = accent; ctx.fillRect(0.385 * w, 0.25 * h, 0.012 * w, 0.66 * h); ctx.fillRect(0.603 * w, 0.25 * h, 0.012 * w, 0.66 * h);
+      break;
+    case "handheld":
+      shape(R(0.02, 0.17, 0.98, 0.98, 0.3), main); fill(R(0.37, 0.24, 0.63, 0.8, 0.06), "#15161a"); fill(R(0.39, 0.29, 0.61, 0.75, 0.03), second);
+      break;
+    case "panel":
+      shape(R(0.02, 0.2, 0.98, 0.98, 0.04), main); ctx.fillStyle = accent; ctx.fillRect(0.02 * w, 0.24 * h, 0.96 * w, 0.03 * h);
+      fill(R(0.04, 0.32, 0.96, 0.94, 0.03), second);
+      break;
+  }
+}
+
+const CONTRAST_FILL = "#f2f2f5", CONTRAST_TEXT = "#111114";
+function drawControls() {
+  const L = S.layout, accent = css(L.accent), H = S.size.h;
+  L.controls.forEach((c, i) => {
+    const style = (S.tweaks[i] && S.tweaks[i].style) || S.style;
+    const q = pt(c), r = c.r * H;
+    if (c.k === "b") {
+      const down = c.axis >= 0 ? S.axisDown.has(i) : c.id >= 0 && (S.pressed & (1 << c.id)) !== 0;
+      let base, baseDown;
+      if (style === "original") { base = css(c.fill); baseDown = lighter(c.fill); }
+      else if (style === "contrast") { base = CONTRAST_FILL; baseDown = accent; }
+      else { base = "rgba(0,0,0,.25)"; baseDown = "rgba(255,255,255,.45)"; }
+      const fg = style === "original" ? css(c.text) : style === "contrast" && !down ? CONTRAST_TEXT : "#fff";
+      let shape;
+      if (c.pill) shape = rr(q.x - r * 2.2, q.y - r * 1.1, r * 4.4, r * 2.2, r * 1.1);
+      else { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill(disc(q.x, q.y + r * 0.08, r)); shape = disc(q.x, q.y, r); }
+      ctx.fillStyle = down ? baseDown : base; ctx.fill(shape);
+      if (style === "outline") { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke(shape); }
+      if (down) { ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.stroke(shape); }
+      text(c.label, q.x, q.y, r * (c.pill ? 0.8 : 0.9), fg);
+    } else if (c.k === "d") {
+      const arm = r * 0.36, corner = arm * 0.4;
+      const base = style === "original" ? "#16161b" : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
+      ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fill(disc(q.x, q.y, r * 1.12));
+      ctx.strokeStyle = "rgba(255,255,255,.08)"; ctx.lineWidth = 1; ctx.stroke(disc(q.x, q.y, r * 1.12));
+      const v = rr(q.x - arm, q.y - r, arm * 2, r * 2, corner), hz = rr(q.x - r, q.y - arm, r * 2, arm * 2, corner);
+      ctx.fillStyle = base; ctx.fill(v); ctx.fill(hz);
+      if (style !== "contrast") {
+        ctx.strokeStyle = style === "original" ? "rgba(255,255,255,.35)" : "#fff"; ctx.lineWidth = style === "outline" ? 2 : 1.3;
+        ctx.stroke(v); ctx.stroke(hz);
+      }
+      ctx.fillStyle = style === "contrast" ? CONTRAST_TEXT : "rgba(255,255,255,.7)";
+      const a = arm * 0.45, tip = r * 0.82;
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const bx = q.x + dx * (tip - a), by = q.y + dy * (tip - a), p = new Path2D();
+        p.moveTo(q.x + dx * tip, q.y + dy * tip); p.lineTo(bx + dy * a * 0.8, by + dx * a * 0.8); p.lineTo(bx - dy * a * 0.8, by - dx * a * 0.8); p.closePath();
+        ctx.fill(p);
+      }
+      ctx.fillStyle = css(L.accent, 0.85);
+      const parts = [[B.up, q.x - arm, q.y - r, arm * 2, r - arm], [B.down, q.x - arm, q.y + arm, arm * 2, r - arm],
+        [B.left, q.x - r, q.y - arm, r - arm, arm * 2], [B.right, q.x + arm, q.y - arm, r - arm, arm * 2]];
+      for (const [bit, x, y, w, h] of parts) if (S.pressed & (1 << bit)) ctx.fill(rr(x, y, w, h, corner));
+    } else {
+      const v = S.sticks[c.axis] || { x: 0, y: 0 }, on = v.x !== 0 || v.y !== 0;
+      ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fill(disc(q.x, q.y, r));
+      ctx.strokeStyle = style === "original" ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.8)"; ctx.lineWidth = style === "original" ? 1.5 : 2;
+      ctx.stroke(disc(q.x, q.y, r));
+      const k = disc(q.x + v.x * r * 0.6, q.y + v.y * r * 0.6, r * 0.48);
+      ctx.fillStyle = style === "original" ? (on ? lighter(c.tint) : css(c.tint)) : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
+      ctx.fill(k);
+      if (style === "outline") { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(k); }
+      if (on) { ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.stroke(k); }
+    }
+  });
+  if (S.editing && S.selected >= 0 && S.selected < L.controls.length) {
+    const c = L.controls[S.selected], q = pt(c);
+    ctx.save(); ctx.setLineDash([6, 4]); ctx.strokeStyle = accent; ctx.lineWidth = 2;
+    ctx.stroke(disc(q.x, q.y, radiusOf(c) * H * 1.2)); ctx.restore();
+  }
+}
+
+function draw() {
+  const { w, h } = S.size, L = S.layout;
+  ctx.fillStyle = css(L.bg); ctx.fillRect(0, 0, w, h);
+  if (S.backdrop === "cover" && S.cover) {
+    const img = S.cover, sc = Math.max(w / img.width, h / img.height);
+    ctx.drawImage(img, (w - img.width * sc) / 2, (h - img.height * sc) / 2, img.width * sc, img.height * sc);
+    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, 0, w, h);
+  } else drawBody(L.body);
+  const r = imageRect();
+  if (r) {
+    ctx.fillStyle = "#000"; ctx.fill(rr(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 7));
+    if (S.frame) { ctx.imageSmoothingEnabled = false; ctx.drawImage(S.frame, r.x, r.y, r.w, r.h); ctx.imageSmoothingEnabled = true; }
+  }
+  drawControls();
+  if (S.editing) text("Glisse un bouton pour le déplacer · deux doigts pour le redimensionner", w / 2, h - 14, 12, "rgba(255,255,255,.6)");
+}
+
+(function loop() {
+  if (S.dirty && !$("pad").classList.contains("hidden")) { S.dirty = false; draw(); }
+  requestAnimationFrame(loop);
+})();
+
+// ---------------------------------------------------------------- start
+resize();
+refreshBar();
+if (localStorage.getItem("aep.token") || urlPin) { status("Connexion…"); connect(); }
+else status("");
+</script>
+</body>
+</html>

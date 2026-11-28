@@ -41,6 +41,7 @@ export interface AppSettings {
   save_dirs: Record<string, string>;
   fullscreen: boolean;
   quit_combo: boolean;
+  web_pad: boolean;
 }
 
 export interface Emulator {
@@ -97,7 +98,7 @@ export const app = {
     invoke<void>("set_platform_emulator", { platform, id }),
   setSaveDir: (id: string, path: string | null) => invoke<void>("set_save_dir", { id, path }),
   saveDirs: () => invoke<Record<string, string[]>>("save_dirs"),
-  setOption: (name: "fullscreen" | "quit_combo", value: boolean) => invoke<void>("set_option", { name, value }),
+  setOption: (name: "fullscreen" | "quit_combo" | "web_pad", value: boolean) => invoke<void>("set_option", { name, value }),
   pickPath: (directory: boolean, title: string) => invoke<string | null>("pick_path", { directory, title }),
   cacheList: () => invoke<CacheEntry[]>("cache_list"),
   cacheDelete: (path: string) => invoke<void>("cache_delete", { path }),

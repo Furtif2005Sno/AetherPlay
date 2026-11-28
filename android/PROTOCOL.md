@@ -42,6 +42,7 @@ Quand le téléphone n'a pas de réseau commun avec l'ordinateur, c'est le serve
 
 - **Découverte :** mDNS `_aetherplay._tcp`, port 47820.
 - **Connexion :** WebSocket `ws://<ordinateur>:47820/phone`, messages JSON en texte.
+- **Manette web :** une requête HTTP ordinaire sur le même port (`http://<ordinateur>:47820/?pin=123456`) renvoie la page de la manette (`src-tauri/src/web_pad.html`), qui parle ensuite ce même protocole (`bt` toujours `false`). Coupée par l'option « Manette web » (réponse 403).
 
 | Sens | Message | Rôle |
 |---|---|---|

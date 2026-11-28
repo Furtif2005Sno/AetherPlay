@@ -2,7 +2,8 @@
 // AetherPlay: the desktop app's own settings (emulators, launch options,
 // controller, local storage), built from RomM's settings components.
 import { RBtn, RSelect } from "@v2/lib";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import QRCode from "qrcode";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   app,
   formatSize,
@@ -28,6 +29,22 @@ const error = ref("");
 let unlisten: (() => void) | undefined;
 const phone = ref<PhoneStatus | null>(null);
 let phoneTimer: ReturnType<typeof setInterval> | undefined;
+
+// Web controller: address of this computer (private networks first) with the
+// pairing code, as a QR code.
+const webIndex = ref(0);
+const webUrls = computed(() => {
+  if (!phone.value) return [];
+  const priv = (a: string) => (/^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))/.test(a) ? 0 : 1);
+  return [...phone.value.addresses]
+    .sort((a, b) => priv(a) - priv(b))
+    .map((a) => `http://${a}:${phone.value!.port}/?pin=${phone.value!.pin}`);
+});
+const webUrl = computed(() => webUrls.value[Math.min(webIndex.value, webUrls.value.length - 1)] ?? "");
+const webQr = ref("");
+watch(webUrl, async (u) => {
+  webQr.value = u ? await QRCode.toDataURL(u, { margin: 1, width: 220, color: { dark: "#000000", light: "#ffffff" } }) : "";
+});
 /** A controller seen on this computer; `phone`: the Android app over Bluetooth. */
 interface DetectedPad {
   name: string;
@@ -296,6 +313,37 @@ onUnmounted(() => {
             Adresse de cet ordinateur : <span class="aep-pin">{{ phone.addresses.join(" · ") || "aucune" }}</span>.
             Réseau d'école ou public (appareils isolés) : active le partage de connexion USB du téléphone, ou connecte
             l'ordinateur au point d'accès du téléphone, puis tape cette adresse dans l'app si besoin.
+          </div>
+        </div>
+      </div>
+      <div class="aep-toggles">
+        <SettingsToggleRow
+          :model-value="settings?.web_pad ?? true"
+          title="Manette web (sans app)"
+          description="N'importe quel téléphone (iPhone, Android) devient une manette dans son navigateur, sur le même Wi-Fi : scanne le QR code. Même code d'association, Wi-Fi uniquement."
+          @update:model-value="(v: boolean) => run(() => app.setOption('web_pad', v))"
+        />
+      </div>
+      <div v-if="settings?.web_pad && webUrls.length" class="aep-row aep-web">
+        <img v-if="webQr" :src="webQr" alt="QR code de la manette web" class="aep-web__qr" />
+        <div class="aep-row__info">
+          <div class="aep-row__title">Scanne avec l'appareil photo du téléphone</div>
+          <div class="aep-muted">
+            Ou ouvre dans son navigateur :
+            <span class="aep-pin aep-web__url">{{ webUrl }}</span>
+          </div>
+          <div v-if="webUrls.length > 1" class="aep-web__addr">
+            <RBtn
+              v-for="(u, i) in webUrls"
+              :key="u"
+              size="x-small"
+              :variant="i === webIndex ? 'flat' : 'text'"
+              @click="webIndex = i"
+              >{{ u.replace(/^http:\/\//, "").replace(/\/.*$/, "") }}</RBtn
+            >
+          </div>
+          <div class="aep-muted">
+            Sur iPhone : Partager › « Sur l'écran d'accueil » pour l'avoir en plein écran comme une app.
           </div>
         </div>
       </div>
@@ -608,6 +656,27 @@ onUnmounted(() => {
 }
 .aep-player {
   max-width: 140px;
+}
+.aep-web {
+  align-items: center;
+  gap: 16px;
+}
+.aep-web__qr {
+  width: 140px;
+  height: 140px;
+  border-radius: 8px;
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+.aep-web__url {
+  user-select: all;
+  word-break: break-all;
+}
+.aep-web__addr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
 }
 .aep-pin {
   font-family: var(--r-font-mono, monospace);

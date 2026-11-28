@@ -39,6 +39,9 @@ pub struct Config {
     /// Controller names in the player order chosen in the settings (J1 first).
     #[serde(default)]
     pub pad_order: Vec<String>,
+    /// Web controller page served to phone browsers (port 47820).
+    #[serde(default = "default_true")]
+    pub web_pad: bool,
 }
 
 fn default_true() -> bool {
@@ -60,6 +63,7 @@ impl Default for Config {
             romm_device_id: None,
             player_overrides: HashMap::new(),
             pad_order: Vec::new(),
+            web_pad: true,
         }
     }
 }

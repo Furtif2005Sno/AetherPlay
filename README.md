@@ -69,6 +69,15 @@ L'app iPhone (`ios/`, SwiftUI, projet généré par XcodeGen) reprend la manette
 - **Connexion :** même réseau Wi-Fi que l'ordinateur, ou l'ordinateur connecté au partage de connexion de l'iPhone (utile sur un réseau qui isole les appareils). L'adresse IP peut aussi être tapée à la main.
 - **Jeux :** les touches passent par la manette virtuelle d'AetherPlay (SteamOS, ou Windows avec ViGEmBus). Sur Mac, l'iPhone ne pilote que les menus.
 
+## Manette web (sans app)
+
+Pour ceux qui ne veulent pas installer d'app : AetherPlay sert aussi la manette sous forme de page web, sur le même port (47820). Dans Réglages › AetherPlay, scanner le QR code avec le téléphone (iPhone ou Android, même Wi-Fi) : la page s'ouvre avec le code d'association déjà rempli.
+
+- Mêmes dispositions par console, silhouette ou jaquette, styles et couleurs par bouton, Personnaliser (glisser, pincer à deux doigts), numéro de joueur, deuxième écran DS / Wii U.
+- Aucun geste du navigateur pendant le jeu : ni zoom, ni défilement, ni sélection, ni menu d'appui long, même avec plusieurs doigts. Téléphone en portrait (rotation bloquée) : la manette se tourne d'elle-même.
+- Sur iPhone, Partager › « Sur l'écran d'accueil » l'ouvre en plein écran comme une app. Sur Android, elle passe en plein écran au premier toucher.
+- Wi-Fi uniquement (pas de Bluetooth dans un navigateur), pas de vibration sur iPhone. Désactivable dans les réglages.
+
 ## Jeu à distance (netplay)
 
 Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroArch (NES, SNES, N64, GB/GBA, Mega Drive, PS1…). Les autres utilisateurs du même serveur RomM voient l'invitation dans AetherPlay et cliquent sur **Rejoindre** : chacun fait tourner le jeu, seules les touches passent par Internet.

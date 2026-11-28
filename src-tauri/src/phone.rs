@@ -221,12 +221,65 @@ pub fn start(app: AppHandle) {
             let Ok((stream, addr)) = listener.accept().await else { continue };
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = serve(&app, stream).await {
+                if let Err(e) = route(&app, stream).await {
                     shell::log(&app, &format!("manette Android {addr} : {e}"));
                 }
             });
         }
     });
+}
+
+/// The web controller (any phone browser, no app): the page is served on the
+/// same port, then it talks the same WebSocket protocol as the apps.
+const WEB_PAD: &str = include_str!("web_pad.html");
+const WEB_ICON: &[u8] = include_bytes!("../icons/128x128@2x.png");
+const WEB_MANIFEST: &str = r##"{"name":"AetherPlay Manette","short_name":"Manette","start_url":"/","display":"fullscreen","orientation":"landscape","background_color":"#0d0b14","theme_color":"#0d0b14","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}"##;
+
+/// WebSocket (apps, web page) or plain HTTP (the web page itself).
+async fn route(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
+    let mut buf = [0u8; 4096];
+    let mut head = String::new();
+    for _ in 0..50 {
+        let n = stream.peek(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+        if head.contains("\r\n\r\n") || n == buf.len() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    if head.contains("upgrade: websocket") {
+        return serve(app, stream).await;
+    }
+    web(app, stream, &head).await
+}
+
+async fn web(app: &AppHandle, mut stream: TcpStream, head: &str) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // Consume the request (headers only: GET).
+    let mut buf = [0u8; 4096];
+    let _ = stream.read(&mut buf).await;
+    let path = head.split_whitespace().nth(1).unwrap_or("/");
+    let path = path.split('?').next().unwrap_or("/");
+    let (status, kind, body): (&str, &str, &[u8]) = if !config::load(app).web_pad {
+        ("403 Forbidden", "text/plain; charset=utf-8", "Manette web désactivée dans AetherPlay.".as_bytes())
+    } else {
+        match path {
+            "/" | "/manette" | "/index.html" => ("200 OK", "text/html; charset=utf-8", WEB_PAD.as_bytes()),
+            "/manifest.json" => ("200 OK", "application/manifest+json", WEB_MANIFEST.as_bytes()),
+            "/icon.png" | "/apple-touch-icon.png" | "/favicon.ico" => ("200 OK", "image/png", WEB_ICON),
+            _ => ("404 Not Found", "text/plain; charset=utf-8", b"404".as_slice()),
+        }
+    };
+    let header = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(header.as_bytes()).await.map_err(|e| e.to_string())?;
+    stream.write_all(body).await.map_err(|e| e.to_string())?;
+    stream.shutdown().await.map_err(|e| e.to_string())
 }
 
 /// Makes AetherPlay findable by the phone; kept alive by the returned daemon.
