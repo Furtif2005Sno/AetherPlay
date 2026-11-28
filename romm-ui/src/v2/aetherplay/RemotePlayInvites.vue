@@ -11,6 +11,23 @@ const joining = ref("");
 const error = ref("");
 // Shown after joining, in case RetroArch still asks for it.
 const password = ref("");
+const copied = ref(false);
+
+async function copyPassword() {
+  try {
+    await navigator.clipboard.writeText(password.value);
+  } catch {
+    // No clipboard API on this page: the old way.
+    const t = document.createElement("textarea");
+    t.value = password.value;
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand("copy");
+    t.remove();
+  }
+  copied.value = true;
+  setTimeout(() => (copied.value = false), 2000);
+}
 const hosting = ref<{ status: string; message?: string } | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
 let unlisten: (() => void) | undefined;
@@ -61,6 +78,7 @@ onUnmounted(() => {
       <span>
         Si RetroArch demande un mot de passe : <strong class="aep-invite__pw">{{ password }}</strong>
       </span>
+      <RBtn size="x-small" variant="flat" @click="copyPassword">{{ copied ? "Copié" : "Copier" }}</RBtn>
       <RBtn size="x-small" variant="text" @click="password = ''">OK</RBtn>
     </div>
     <div v-if="hosting" class="aep-invite">

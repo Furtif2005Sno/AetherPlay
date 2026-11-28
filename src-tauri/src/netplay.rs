@@ -85,6 +85,8 @@ pub type Room = (String, String);
 pub fn arguments(mode: &Mode, dir: &Path) -> Result<(Vec<String>, Option<Room>), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let cfg = dir.join("netplay.cfg");
+    // RetroArch's own log of the remote play (why a connection drops).
+    let log = vec!["--verbose".to_string(), "--log-file".into(), path(&dir.join("retroarch-netplay.log"))];
     match mode {
         Mode::Host { .. } => {
             let nick = format!("AetherPlay-{}", random_hex(6));
@@ -94,13 +96,14 @@ pub fn arguments(mode: &Mode, dir: &Path) -> Result<(Vec<String>, Option<Room>),
                  netplay_password = \"{password}\"\nnetplay_nat_traversal = \"true\"\n"
             );
             std::fs::write(&cfg, text).map_err(|e| e.to_string())?;
-            let args = vec!["--appendconfig".into(), path(&cfg), "-H".into(), "--nick".into(), nick.clone()];
+            let mut args = vec!["--appendconfig".into(), path(&cfg), "-H".into(), "--nick".into(), nick.clone()];
+            args.extend(log);
             Ok((args, Some((nick, password))))
         }
         Mode::Join(s) => {
             let text = format!("netplay_password = \"{}\"\nnetplay_use_mitm_server = \"false\"\n", s.password);
             std::fs::write(&cfg, text).map_err(|e| e.to_string())?;
-            let args = vec![
+            let mut args = vec![
                 "--appendconfig".into(),
                 path(&cfg),
                 "-C".into(),
@@ -112,6 +115,7 @@ pub fn arguments(mode: &Mode, dir: &Path) -> Result<(Vec<String>, Option<Room>),
                 "--nick".into(),
                 format!("AetherPlay-{}", random_hex(6)),
             ];
+            args.extend(log);
             Ok((args, None))
         }
     }
