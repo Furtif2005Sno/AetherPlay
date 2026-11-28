@@ -321,7 +321,7 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
         .title("AetherPlay")
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
-        .fullscreen(game_mode())
+        .fullscreen(game_mode() || crate::config::load(app).app_fullscreen)
         .initialization_script(BRIDGE)
         .build()?;
     Ok(())

@@ -42,6 +42,7 @@ export interface AppSettings {
   fullscreen: boolean;
   quit_combo: boolean;
   web_pad: boolean;
+  app_fullscreen: boolean;
 }
 
 export interface Emulator {
@@ -88,8 +89,18 @@ export interface PhoneStatus {
   overrides: Record<string, number>;
 }
 
+export interface PadPower {
+  name: string;
+  level: number | null;
+  charging: boolean;
+  wired: boolean;
+}
+
 export const app = {
   settings: () => invoke<AppSettings>("get_settings"),
+  toggleFullscreen: () => invoke<boolean>("toggle_app_fullscreen"),
+  fullscreenState: () => invoke<boolean>("app_fullscreen_state"),
+  padsPower: () => invoke<PadPower[]>("pads_power"),
   catalog: () => invoke<Emulator[]>("catalog"),
   installable: () => invoke<string[]>("installable"),
   install: (id: string) => invoke<string>("install_emulator", { id }),
@@ -98,7 +109,7 @@ export const app = {
     invoke<void>("set_platform_emulator", { platform, id }),
   setSaveDir: (id: string, path: string | null) => invoke<void>("set_save_dir", { id, path }),
   saveDirs: () => invoke<Record<string, string[]>>("save_dirs"),
-  setOption: (name: "fullscreen" | "quit_combo" | "web_pad", value: boolean) => invoke<void>("set_option", { name, value }),
+  setOption: (name: "fullscreen" | "quit_combo" | "web_pad" | "app_fullscreen", value: boolean) => invoke<void>("set_option", { name, value }),
   pickPath: (directory: boolean, title: string) => invoke<string | null>("pick_path", { directory, title }),
   cacheList: () => invoke<CacheEntry[]>("cache_list"),
   cacheDelete: (path: string) => invoke<void>("cache_delete", { path }),

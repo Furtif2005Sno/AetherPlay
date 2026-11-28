@@ -103,6 +103,8 @@ const ROVING_CANDIDATES = [
 ].join(",");
 // The tabindex a control had before the roving mode touched it.
 const ROVING_ORIGINAL = "data-grid-roving";
+// The tabindex the current (non-roving) cell had before it was made the stop.
+const GRID_ORIGINAL = "data-grid-original";
 
 // Within this many CSS pixels two tiles of a wrapping grid share a row:
 // anything closer is sub-pixel rounding noise.
@@ -198,7 +200,9 @@ export function useGridNav(
 
   function focusableIn(el: HTMLElement): HTMLElement {
     const selector = options.roving ? ROVING_CANDIDATES : FOCUSABLE_SELECTOR;
-    if (el.matches(selector)) return el;
+    // A cell that is a link or a button is its own target, whatever its
+    // tabindex (else its first inner control would win).
+    if (el.matches(selector) || el.matches("a[href], button:not([disabled])")) return el;
     const inner = el.querySelector<HTMLElement>(selector);
     return inner ?? el;
   }
@@ -291,10 +295,22 @@ export function useGridNav(
       const previous = rootRef.value?.querySelectorAll<HTMLElement>(
         "[data-grid-nav-cell]",
       );
+      // AetherPlay: a left cell gets back its own tabindex. It used to get
+      // tabindex="-1", so coming back to it (down then up on the Home
+      // rows) it no longer matched the focusable selector and focusableIn()
+      // fell to its first inner control: the card's platform icon, and A
+      // opened the platform instead of the game.
       previous?.forEach((other) => {
-        other.setAttribute("tabindex", "-1");
+        if (other === target) return;
+        const original = other.getAttribute(GRID_ORIGINAL);
+        if (original === null || original === "") other.removeAttribute("tabindex");
+        else other.setAttribute("tabindex", original);
+        other.removeAttribute(GRID_ORIGINAL);
         other.removeAttribute("data-grid-nav-cell");
       });
+      if (!target.hasAttribute("data-grid-nav-cell")) {
+        target.setAttribute(GRID_ORIGINAL, target.getAttribute("tabindex") ?? "");
+      }
       target.setAttribute("data-grid-nav-cell", "");
       target.setAttribute("tabindex", "0");
     }
@@ -310,6 +326,19 @@ export function useGridNav(
     if (opts.verticalJump) {
       const section = cell.closest(".card-row") ?? row.el ?? target;
       section.scrollIntoView({ block: "center", behavior: "smooth" });
+      // AetherPlay: and bring the card into view inside its row: coming
+      // back to a row scrolled elsewhere left it hidden at the edge.
+      const track = row.el;
+      if (track && !wrapping && track.scrollWidth > track.clientWidth) {
+        const t = target.getBoundingClientRect();
+        const r = track.getBoundingClientRect();
+        if (t.left < r.left || t.right > r.right) {
+          track.scrollTo({
+            left: track.scrollLeft + (t.left - r.left) - (r.width - t.width) / 2,
+            behavior: "smooth",
+          });
+        }
+      }
     } else {
       target.scrollIntoView({
         block: "nearest",

@@ -18,6 +18,8 @@ import { useNativeStore } from "@/stores/native";
 import storePlatforms from "@/stores/platforms";
 import storePlaying from "@/stores/playing";
 import { useStreamingStore } from "@/stores/streaming";
+import ConsoleHints from "@/v2/aetherplay/ConsoleHints.vue";
+import { installFocusGuard } from "@/v2/aetherplay/focusGuard";
 import RemotePlayInvites from "@/v2/aetherplay/RemotePlayInvites.vue";
 import AppNav from "@/v2/components/AppShell/AppNav.vue";
 import BackgroundArt from "@/v2/components/AppShell/BackgroundArt.vue";
@@ -151,12 +153,15 @@ let removeBackMorph: (() => void) | null = null;
 let removeGalleryProvenance: (() => void) | null = null;
 let removeOverlayRouteDismiss: (() => void) | null = null;
 let removeQueryNavigationGuard: (() => void) | null = null;
+let removeFocusGuard: (() => void) | null = null;
 
 onMounted(() => {
   installInputModality();
   installGamepad();
   installGlobalHotkeys();
   installSpatialNav();
+  // AetherPlay: the controller never loses the focus (focusGuard.ts).
+  removeFocusGuard = installFocusGuard(router);
   // Dialogs and drawers are mounted above the router view, so nothing else
   // dismisses them when the route changes under them (browser back included).
   removeOverlayRouteDismiss = installOverlayRouteDismiss(router);
@@ -210,6 +215,8 @@ onBeforeUnmount(() => {
   removeOverlayRouteDismiss = null;
   removeQueryNavigationGuard?.();
   removeQueryNavigationGuard = null;
+  removeFocusGuard?.();
+  removeFocusGuard = null;
   // Leaving v2 (e.g. switching back to the v1 UI): drop the root flag so
   // the class doesn't linger on a non-v2 document.
   document.documentElement.classList.remove("r-v2-reduced-motion");
@@ -234,6 +241,7 @@ onBeforeUnmount(() => {
 
     <GlobalDialogs />
     <RemotePlayInvites />
+    <ConsoleHints />
     <SoundtrackMiniPlayer />
     <DebugOverlay v-if="debugEnabled" />
     <CrtOverlay />

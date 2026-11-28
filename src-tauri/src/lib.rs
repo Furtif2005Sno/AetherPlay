@@ -44,6 +44,7 @@ struct Settings {
     fullscreen: bool,
     quit_combo: bool,
     web_pad: bool,
+    app_fullscreen: bool,
 }
 
 #[tauri::command]
@@ -59,6 +60,7 @@ fn get_settings(app: AppHandle) -> Settings {
         fullscreen: cfg.fullscreen,
         quit_combo: cfg.quit_combo,
         web_pad: cfg.web_pad,
+        app_fullscreen: cfg.app_fullscreen,
     }
 }
 
@@ -668,9 +670,45 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
         "fullscreen" => cfg.fullscreen = value,
         "quit_combo" => cfg.quit_combo = value,
         "web_pad" => cfg.web_pad = value,
+        "app_fullscreen" => {
+            cfg.app_fullscreen = value;
+            apply_fullscreen(&app, value);
+        }
         _ => return Err(format!("Option inconnue : {name}")),
     }
     config::save(&app, &cfg)
+}
+
+fn apply_fullscreen(app: &AppHandle, on: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_fullscreen(on);
+        if !on {
+            let _ = win.set_focus();
+        }
+    }
+}
+
+/// F11 / the interface's button: switches the main window between windowed
+/// and fullscreen, remembered for the next start. Returns the new state.
+#[tauri::command]
+fn toggle_app_fullscreen(app: AppHandle) -> Result<bool, String> {
+    let on = !app.get_webview_window("main").and_then(|w| w.is_fullscreen().ok()).unwrap_or(false);
+    apply_fullscreen(&app, on);
+    let mut cfg = config::load(&app);
+    cfg.app_fullscreen = on;
+    config::save(&app, &cfg)?;
+    Ok(on)
+}
+
+#[tauri::command]
+fn app_fullscreen_state(app: AppHandle) -> bool {
+    app.get_webview_window("main").and_then(|w| w.is_fullscreen().ok()).unwrap_or(false)
+}
+
+/// Battery of the controllers AetherPlay reads, when they report it.
+#[tauri::command]
+fn pads_power() -> Vec<gamepad::Power> {
+    gamepad::power()
 }
 
 /// Native file/folder picker for pages that cannot use the dialog plugin's JS API.
@@ -984,6 +1022,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            toggle_app_fullscreen,
+            app_fullscreen_state,
+            pads_power,
             set_server,
             catalog,
             set_emulator_path,

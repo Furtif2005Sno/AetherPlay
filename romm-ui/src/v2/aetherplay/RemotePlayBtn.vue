@@ -94,7 +94,7 @@ async function host() {
   gap: 6px;
   padding: 12px 14px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--r-color-bg, #121018) 85%, transparent);
+  background: linear-gradient(var(--r-color-panel), var(--r-color-panel)), var(--r-color-bg, #07070f);
   border: 1px solid color-mix(in srgb, var(--r-color-brand-accent, #8b5cf6) 40%, transparent);
   min-width: 280px;
 }

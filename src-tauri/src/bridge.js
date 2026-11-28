@@ -47,17 +47,36 @@
     // While a game runs the library ignores controllers (they belong to the
     // game: a button press here used to launch the game a second time).
     let playing = false;
-    navigator.getGamepads = () => {
-      if (playing) return [null, null, null, null];
+    // After a game, or when the window comes back to the front, controllers
+    // stay hidden until every button and stick is released: the A that
+    // closed the emulator (or confirmed something elsewhere) must not
+    // activate whatever has the focus here.
+    let gated = false;
+    const idle = (p) => !p || (p.buttons.every((b) => !b.pressed) && p.axes.every((a) => Math.abs(a) < 0.5));
+    const raw = () => {
       if (!windows) return [pad, null, null, null];
       const list = Array.from(native?.() ?? []);
       if (pad) list[list.length < 4 ? 3 : list.length] = pad;
       return list;
     };
+    navigator.getGamepads = () => {
+      if (playing) return [null, null, null, null];
+      const list = raw();
+      if (gated) {
+        if (!list.every(idle)) return list.map(() => null);
+        gated = false;
+      }
+      return list;
+    };
+    window.addEventListener("focus", () => (gated = true));
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) gated = true; });
     const start = () => {
       tauri().event.listen("launch-state", ({ payload }) => {
         if (payload?.status === "running") playing = true;
-        else if (payload?.status === "exited" || payload?.status === "failed") playing = false;
+        else if (payload?.status === "exited" || payload?.status === "failed") {
+          playing = false;
+          gated = true;
+        }
       });
       return tauri().event.listen("aep-gamepad", ({ payload }) => {
         const wasConnected = !!pad;
@@ -169,6 +188,15 @@
       return new Response(empty ? null : res.body, { status: res.status, headers: res.headers });
     };
   }
+  // F11: AetherPlay in fullscreen / windowed (remembered for the next start).
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "F11" || !tauri()) return;
+    e.preventDefault();
+    tauri().core.invoke("toggle_app_fullscreen").then((on) => {
+      window.dispatchEvent(new CustomEvent("aep-fullscreen", { detail: on }));
+    }).catch(() => {});
+  }, true);
+
   // Update pop-up: AetherPlay found a newer version (updater.rs). Nothing is
   // installed until "Installer et redémarrer" is chosen; "Plus tard" waits
   // for the next check. Works with mouse, keyboard and controller (A clicks
@@ -176,9 +204,9 @@
   {
     const style = `
       #aep-update{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;
-        background:var(--r-color-overlay-scrim-strong,rgba(0,0,0,.6));font-family:var(--r-font-family-sans,system-ui,sans-serif)}
+        background:rgba(6,5,10,.78);backdrop-filter:blur(6px);font-family:var(--r-font-family-sans,system-ui,sans-serif)}
       #aep-update .box{width:min(440px,90vw);padding:24px;border-radius:var(--r-radius-card,16px);
-        background:var(--r-color-bg-elevated,#17141f);color:var(--r-color-fg,#fff);border:1px solid var(--r-color-border,#2b2735);
+        background:linear-gradient(var(--r-color-panel,#100c1c),var(--r-color-panel,#100c1c)),var(--r-color-bg,#07070f);color:var(--r-color-fg,#fff);border:1px solid var(--r-color-panel-border,#2b2735);
         box-shadow:0 20px 60px rgba(0,0,0,.5)}
       #aep-update h2{margin:0 0 8px;font-size:20px;color:var(--r-color-fg-heading,#fff)}
       #aep-update p{margin:0 0 16px;color:var(--r-color-fg-secondary,#cfc9dc);line-height:1.45}
@@ -250,7 +278,7 @@
       : "linux";
 
   window.rommNative = {
-    shellVersion: "AetherPlay 0.7.0",
+    shellVersion: "AetherPlay 0.8.0",
     os,
     capabilities: ["launch-stage", "platform-support-all", "save-sync", "multi-disc", "launch-fullscreen"],
     launch: (request) => tauri().core.invoke("native_launch", { request }),

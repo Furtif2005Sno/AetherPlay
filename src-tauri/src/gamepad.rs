@@ -48,6 +48,34 @@ pub fn set_running(pid: Option<u32>) {
 /// Names of the controllers gilrs sees (XInput ones on Windows), for the settings.
 static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// A controller's battery as gilrs reports it (Windows XInput, Linux…).
+#[derive(Serialize, Clone)]
+pub struct Power {
+    pub name: String,
+    /// 0-100, None when unknown or wired.
+    pub level: Option<u8>,
+    pub charging: bool,
+    pub wired: bool,
+}
+
+static POWER: Mutex<Vec<Power>> = Mutex::new(Vec::new());
+
+pub fn power() -> Vec<Power> {
+    POWER.lock().expect("power lock").clone()
+}
+
+fn power_of(g: &Gamepad) -> Power {
+    use gilrs::PowerInfo;
+    let (level, charging, wired) = match g.power_info() {
+        PowerInfo::Discharging(l) => (Some(l), false, false),
+        PowerInfo::Charging(l) => (Some(l), true, false),
+        PowerInfo::Charged => (Some(100), false, false),
+        PowerInfo::Wired => (None, false, true),
+        PowerInfo::Unknown => (None, false, false),
+    };
+    Power { name: g.name().to_string(), level, charging, wired }
+}
+
 pub fn connected_pads() -> Vec<String> {
     SEEN.lock().expect("seen lock").clone()
 }
@@ -159,6 +187,7 @@ pub fn spawn_watcher(app: AppHandle) {
         let Ok(mut gilrs) = Gilrs::new() else { return };
         let mut held_since: Option<Instant> = None;
         let mut sent = PadState::default();
+        let mut power_at: Option<Instant> = None;
         loop {
             while gilrs.next_event_blocking(Some(Duration::from_millis(16))).is_some() {}
             {
@@ -167,6 +196,11 @@ pub fn spawn_watcher(app: AppHandle) {
                 if *seen != names {
                     *seen = names;
                 }
+            }
+            // Battery: asked every few seconds only (a driver call per pad).
+            if power_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+                power_at = Some(Instant::now());
+                *POWER.lock().expect("power lock") = gilrs.gamepads().map(|(_, g)| power_of(&g)).collect();
             }
             let phone_combo = remote(false).iter().any(|(b, _)| b & (1 << 8) != 0 && b & (1 << 9) != 0);
             let combo = phone_combo

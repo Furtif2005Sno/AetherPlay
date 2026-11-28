@@ -118,7 +118,7 @@ onUnmounted(() => {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--r-color-bg, #121018) 92%, transparent);
+  background: linear-gradient(var(--r-color-panel), var(--r-color-panel)), var(--r-color-bg, #07070f);
   border: 1px solid color-mix(in srgb, var(--r-color-brand-accent, #8b5cf6) 50%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: var(--r-font-size-sm);

@@ -42,6 +42,9 @@ pub struct Config {
     /// Web controller page served to phone browsers (port 47820).
     #[serde(default = "default_true")]
     pub web_pad: bool,
+    /// AetherPlay itself in fullscreen (console-like), off by default.
+    #[serde(default)]
+    pub app_fullscreen: bool,
 }
 
 fn default_true() -> bool {
@@ -64,6 +67,7 @@ impl Default for Config {
             player_overrides: HashMap::new(),
             pad_order: Vec::new(),
             web_pad: true,
+            app_fullscreen: false,
         }
     }
 }

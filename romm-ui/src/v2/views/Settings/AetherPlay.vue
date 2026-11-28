@@ -136,7 +136,10 @@ const legend = [
   ["Croix / stick gauche", "se déplacer"],
   ["A", "valider"],
   ["B", "retour"],
+  ["X", "options du jeu"],
+  ["Y", "rechercher"],
   ["LB / RB", "section précédente / suivante"],
+  ["LT / RT", "page précédente / suivante"],
   ["Start", "menu"],
   ["Stick droit", "faire défiler"],
   ["Select + Start (1,5 s)", "quitter le jeu"],
@@ -278,6 +281,17 @@ onUnmounted(() => {
           title="Plein écran"
           description="Démarre les émulateurs en plein écran."
           @update:model-value="(v: boolean) => run(() => app.setOption('fullscreen', v))"
+        />
+      </div>
+    </SettingsSection>
+
+    <SettingsSection title="Affichage" icon="mdi-monitor">
+      <div class="aep-toggles">
+        <SettingsToggleRow
+          :model-value="settings.app_fullscreen"
+          title="AetherPlay en plein écran"
+          description="Interface immersive façon console, sur tout l'écran. Bascule aussi avec F11 ou le bouton en haut à droite ; le choix est gardé au prochain démarrage."
+          @update:model-value="(v: boolean) => run(() => app.setOption('app_fullscreen', v))"
         />
       </div>
     </SettingsSection>

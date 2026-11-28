@@ -69,6 +69,14 @@ L'app iPhone (`ios/`, SwiftUI, projet généré par XcodeGen) reprend la manette
 - **Connexion :** même réseau Wi-Fi que l'ordinateur, ou l'ordinateur connecté au partage de connexion de l'iPhone (utile sur un réseau qui isole les appareils). L'adresse IP peut aussi être tapée à la main.
 - **Jeux :** les touches passent par la manette virtuelle d'AetherPlay (SteamOS, ou Windows avec ViGEmBus). Sur Mac, l'iPhone ne pilote que les menus.
 
+## Interface console
+
+AetherPlay se pilote entièrement à la manette, comme une console :
+- **Commandes affichées en bas à droite**, selon le contexte (A ouvrir / valider, B retour, X options du jeu, Y rechercher, LB / RB onglets, LT / RT page, Start menu), avec les noms de boutons de la manette branchée (Xbox, PlayStation, Nintendo). Une action indisponible n'est jamais affichée.
+- **Focus jamais perdu :** il revient tout seul après une fenêtre, un changement de page ou un retour (sur l'élément d'avant) ; une fenêtre ou un menu ouvert bloque les boutons qui agiraient derrière ; un même appui vu par deux manettes (Steam Input…) ne compte qu'une fois ; après un jeu, rien ne réagit tant que les boutons ne sont pas relâchés.
+- **Plein écran** : F11, le bouton en haut à droite ou Réglages › AetherPlay › Affichage (gardé au démarrage suivant).
+- **Barre du haut** : manettes (et batterie quand elles la donnent), connexion au serveur RomM, date et heure.
+
 ## Manette web (sans app)
 
 Pour ceux qui ne veulent pas installer d'app : AetherPlay sert aussi la manette sous forme de page web, sur le même port (47820). Dans Réglages › AetherPlay, scanner le QR code avec le téléphone (iPhone ou Android, même Wi-Fi) : la page s'ouvre avec le code d'association déjà rempli.

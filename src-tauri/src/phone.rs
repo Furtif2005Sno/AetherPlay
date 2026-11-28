@@ -209,10 +209,12 @@ pub fn game_ended() {
 
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let listener = match TcpListener::bind(("0.0.0.0", PORT)).await {
+        // AETHERPLAY_PHONE_PORT: another port when 47820 is taken (troubleshooting).
+        let port = std::env::var("AETHERPLAY_PHONE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(PORT);
+        let listener = match TcpListener::bind(("0.0.0.0", port)).await {
             Ok(l) => l,
             Err(e) => {
-                shell::log(&app, &format!("manette Android : port {PORT} indisponible ({e})"));
+                shell::log(&app, &format!("manette Android : port {port} indisponible ({e})"));
                 return;
             }
         };

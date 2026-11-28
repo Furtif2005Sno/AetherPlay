@@ -10,6 +10,7 @@
 // Library tools (Scan / Upload) are administrative actions, not content
 // destinations: they live in the user menu's Library group, keeping the
 // primary nav focused on browsing destinations.
+import ConsoleStatus from "@/v2/aetherplay/ConsoleStatus.vue";
 import { RSliderBtnGroup, RImg } from "@v2/lib";
 import { useWindowScroll } from "@vueuse/core";
 import { computed } from "vue";
@@ -77,6 +78,7 @@ const scrolled = computed(
       </div>
 
       <div class="r-v2-nav__right">
+        <ConsoleStatus v-if="!smAndDown" />
         <ScanningIndicator />
         <ConvertingIndicator />
         <NowPlayingPill v-if="smAndDown" />

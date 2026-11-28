@@ -4,6 +4,7 @@
 import { useEventListener } from "@vueuse/core";
 import { onBeforeUnmount } from "vue";
 import storePlaying from "@/stores/playing";
+import { focusLost, recoverFocus } from "@/v2/aetherplay/focusGuard";
 import { isPadEvent } from "@/v2/composables/useGamepad";
 import {
   hasOpenEscapable,
@@ -189,6 +190,14 @@ export function useSpatialNav() {
       const dir = ARROW_DIRECTIONS[e.key];
       if (!dir || e.defaultPrevented) return;
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // AetherPlay: a lost focus (on <body>, or outside the open dialog)
+      // used to leave the arrows dead; the press now brings it back.
+      if (isPadEvent(e) && (!playingStore.playing || hasOpenEscapable())) {
+        if (focusLost()) {
+          if (recoverFocus()) e.preventDefault();
+          return;
+        }
+      }
       const active = document.activeElement;
       if (!(active instanceof HTMLElement) || active === document.body) return;
       // Ahead of the overlay check: RComboboxField's suggestions panel is an

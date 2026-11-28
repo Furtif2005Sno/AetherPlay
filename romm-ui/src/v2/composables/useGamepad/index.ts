@@ -35,6 +35,7 @@ import { useEventListener, useRafFn } from "@vueuse/core";
 import { onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import storePlaying from "@/stores/playing";
+import { focusLost, recoverFocus } from "@/v2/aetherplay/focusGuard";
 import { useInputModality } from "@/v2/composables/useInputModality";
 import {
   NAV_TARGETS,
@@ -49,6 +50,9 @@ import { isUsablePad } from "@/v2/utils/gamepad";
 // place. The controller-debug "test" screen needs this: otherwise B
 // pops history and A clicks before the press can even be seen.
 const ACTIONS_DISABLED_PATHS = new Set<string>(["/controller-debug"]);
+
+// In-browser players: their view binds Y itself.
+export const PLAYER_ROUTE = /^\/rom\/[^/]+\/(ejs|jsdos|pico8|easyrpg|ruffle|stream)/;
 
 const INITIAL_DELAY_MS = 350;
 const REPEAT_MS = 120;
@@ -110,6 +114,8 @@ const ARROWS = {
 } satisfies Record<string, Binding>;
 
 const ESCAPE: Binding = { key: "Escape", code: "Escape" };
+const PAGE_UP: Binding = { key: "PageUp", code: "PageUp" };
+const PAGE_DOWN: Binding = { key: "PageDown", code: "PageDown" };
 
 // Standard gamepad button index → synthetic keyboard event. Only the
 // navigational keys live here (arrows); face buttons and bumpers get
@@ -192,11 +198,45 @@ export function useGamepad() {
   // buttons, custom [role=button] divs all navigate/trigger via .click()
   // regardless of whether the event was trusted: that's the escape
   // hatch synthetic KeyboardEvents don't give us.
+  // AetherPlay: two activations closer than this are one press seen twice
+  // (a controller exposed twice, e.g. by Steam Input, or a pad mirrored).
+  const ACTIVATE_GAP_MS = 180;
+  let lastActivate = 0;
   function activateFocused() {
+    // Lost focus: A first brings it back instead of doing nothing.
+    if (focusLost()) {
+      recoverFocus();
+      return;
+    }
     const active = document.activeElement;
     // Pressing A inside a field shouldn't re-submit the form on every press.
     if (!(active instanceof HTMLElement) || isEditable(active)) return;
+    const now = performance.now();
+    if (now - lastActivate < ACTIVATE_GAP_MS) return;
+    lastActivate = now;
     active.click();
+  }
+
+  // X: the focused game's options (its "more" menu), as on a console.
+  function openOptions() {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement)) return;
+    const card = active.closest(".r-gc, [data-aep-options]");
+    const more = card?.querySelector<HTMLElement>(
+      ".r-v2-game-btn--action-more, [data-aep-options-trigger]",
+    );
+    more?.click();
+  }
+
+  // LT / RT: one screen up / down (grids move the focus by a page).
+  function page(step: -1 | 1) {
+    const claimed = dispatchKey(step < 0 ? PAGE_UP : PAGE_DOWN);
+    if (!claimed) {
+      window.scrollBy({ top: step * window.innerHeight * 0.8, behavior: "smooth" });
+      window.setTimeout(() => {
+        if (focusLost()) recoverFocus();
+      }, 350);
+    }
   }
 
   // Opens the app-wide user menu. UserMenu.vue marks its activator with
@@ -220,8 +260,16 @@ export function useGamepad() {
   const BUTTON_ACTIONS: Record<number, () => void> = {
     0: activateFocused, //          A / Cross: activate (navigate/click)
     1: goBack, //                   B / Circle: Escape, else history back
+    2: openOptions, //              X / Square: focused game's options (AetherPlay)
+    // Y / Triangle: search (AetherPlay); the in-browser players keep their
+    // own Y (saves / states tab).
+    3: () => {
+      if (!PLAYER_ROUTE.test(route.path) && route.path !== "/search") void router.push("/search");
+    },
     4: () => cycleSection(-1), //   LB / L1: previous AppNav section
     5: () => cycleSection(1), //    RB / R1: next AppNav section
+    6: () => page(-1), //           LT / L2: one screen up (AetherPlay)
+    7: () => page(1), //            RT / R2: one screen down (AetherPlay)
     8: goBack, //                   Back / Share: same as B
     9: openUserMenu, //             Start / Options: open user menu
   };
@@ -287,6 +335,15 @@ export function useGamepad() {
       // On the controller-test screen the built-in actions are muted so
       // every button can be pressed and inspected without side effects.
       const actionsDisabled = ACTIONS_DISABLED_PATHS.has(route.path);
+      // AetherPlay: a dialog, menu or the update pop-up is open: only
+      // A / B / Back (and the arrows) act, so nothing drives the page
+      // behind it (LB / RB used to change section under a dialog).
+      const modalOpen =
+        !playingStore.playing &&
+        (hasOpenEscapable() || !!document.getElementById("aep-update"));
+      // AetherPlay: one action per button per frame, even when the same
+      // controller is exposed twice (Steam Input, a mirrored pad).
+      const firedThisFrame = new Set<number>();
       let chordHeld = false;
 
       for (const pad of pads) {
@@ -331,12 +388,16 @@ export function useGamepad() {
               onAnyInput();
               if (!gameOwnsInput) {
                 const suppressed =
-                  overlayOverGame && !OVERLAY_SAFE_BUTTONS.has(i);
-                if (binding) dispatchKey(binding);
+                  (overlayOverGame || modalOpen) && !OVERLAY_SAFE_BUTTONS.has(i);
+                const duplicate = firedThisFrame.has(i);
+                firedThisFrame.add(i);
+                if (duplicate) {
+                  // Same press seen on another pad this frame.
+                } else if (binding) dispatchKey(binding);
                 else if (!actionsDisabled && !suppressed) action?.();
                 // Fire the CustomEvent on every press edge so views can
                 // bind to buttons we don't otherwise reserve.
-                if (!suppressed) {
+                if (!suppressed && !duplicate) {
                   window.dispatchEvent(
                     new CustomEvent("gamepad:buttondown", {
                       detail: { index: i, name: BUTTON_NAMES[i] },
