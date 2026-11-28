@@ -9,6 +9,8 @@ const invites = ref<NetplayInvite[]>([]);
 const dismissed = ref(new Set<string>());
 const joining = ref("");
 const error = ref("");
+// Shown after joining, in case RetroArch still asks for it.
+const password = ref("");
 const hosting = ref<{ status: string; message?: string } | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
 let unlisten: (() => void) | undefined;
@@ -30,6 +32,7 @@ async function join(i: NetplayInvite) {
   try {
     await app.netplayJoin(i.rom_id, i.session);
     dismissed.value.add(key(i));
+    password.value = i.session.password;
   } catch (e) {
     const err = e as { message?: string };
     error.value = err?.message ?? String(e);
@@ -53,7 +56,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div v-if="shown.length || hosting" class="aep-invites">
+  <div v-if="shown.length || hosting || password" class="aep-invites">
+    <div v-if="password" class="aep-invite">
+      <span>
+        Si RetroArch demande un mot de passe : <strong class="aep-invite__pw">{{ password }}</strong>
+      </span>
+      <RBtn size="x-small" variant="text" @click="password = ''">OK</RBtn>
+    </div>
     <div v-if="hosting" class="aep-invite">
       <span v-if="hosting.status === 'searching'">Partie à distance : création de l'invitation…</span>
       <span v-else-if="hosting.status === 'ready'">
@@ -95,6 +104,10 @@ onUnmounted(() => {
   border: 1px solid color-mix(in srgb, var(--r-color-brand-accent, #8b5cf6) 50%, transparent);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   font-size: var(--r-font-size-sm);
+}
+.aep-invite__pw {
+  font-family: monospace;
+  user-select: all;
 }
 .aep-invite__error {
   color: var(--r-color-status-error, #ff6b6b);

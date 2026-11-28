@@ -482,6 +482,11 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         None => (Vec::new(), None),
     };
     let guest = matches!(remote, Some(netplay::Mode::Join(_)));
+    if let Some(netplay::Mode::Join(s)) = &remote
+        && let Err(e) = netplay::set_main_password(std::path::Path::new(exe), &s.password)
+    {
+        shell::log(&app, &format!("jeu à distance : mot de passe non écrit ({e})"));
+    }
     let started = std::time::SystemTime::now();
     let mut child = emulators::command(
         emu,

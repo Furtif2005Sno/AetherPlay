@@ -117,6 +117,27 @@ pub fn arguments(mode: &Mode, dir: &Path) -> Result<(Vec<String>, Option<Room>),
     }
 }
 
+/// RetroArch's own config (next to the exe, portable Windows install).
+/// A joining RetroArch ignored the password of the appended config and asked
+/// for it: it is also written there (only the `netplay_password` line).
+pub fn set_main_password(exe: &Path, password: &str) -> Result<(), String> {
+    let Some(cfg) = exe.parent().map(|d| d.join("retroarch.cfg")).filter(|c| c.is_file()) else { return Ok(()) };
+    let text = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
+    std::fs::write(&cfg, with_password(&text, password)).map_err(|e| e.to_string())
+}
+
+fn with_password(text: &str, password: &str) -> String {
+    let line = format!("netplay_password = \"{password}\"");
+    let mut out: Vec<String> = text
+        .lines()
+        .map(|l| if l.trim_start().starts_with("netplay_password ") || l.trim_start().starts_with("netplay_password=") { line.clone() } else { l.to_string() })
+        .collect();
+    if !out.contains(&line) {
+        out.push(line);
+    }
+    out.join("\n") + "\n"
+}
+
 fn path(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -249,6 +270,13 @@ mod tests {
         assert!(room_session(&rooms, "AetherPlay-zzz", "pw").is_none());
         let direct = room_session(&rooms, "someone", "pw").unwrap();
         assert_eq!((direct.ip.as_str(), direct.port), ("1.2.3.4", 55435));
+    }
+
+    #[test]
+    fn password_line_is_replaced_or_added() {
+        let t = with_password("a = \"1\"\nnetplay_password = \"old\"\nnetplay_password_x = \"k\"\n", "new");
+        assert_eq!(t, "a = \"1\"\nnetplay_password = \"new\"\nnetplay_password_x = \"k\"\n");
+        assert_eq!(with_password("a = \"1\"\n", "p"), "a = \"1\"\nnetplay_password = \"p\"\n");
     }
 
     #[test]
