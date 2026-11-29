@@ -51,6 +51,33 @@ pub struct Config {
     /// Lighter effects (no blurs); None = automatic (on under Linux).
     #[serde(default)]
     pub lite_effects: Option<bool>,
+    /// Emulators of the yuzu family (Eden, Eglantine) set to region Europe
+    /// and French, while their own setting is still the default.
+    #[serde(default = "default_true")]
+    pub emu_europe_fr: bool,
+    /// Per-game emulator settings, by RomM rom id.
+    #[serde(default)]
+    pub games: HashMap<String, GameSettings>,
+}
+
+/// A game's own emulator settings (empty = the console's).
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct GameSettings {
+    /// Emulator id used for this game instead of the console's.
+    #[serde(default)]
+    pub emulator: Option<String>,
+    /// Fullscreen for this game: None = the general setting.
+    #[serde(default)]
+    pub fullscreen: Option<bool>,
+    /// Extra command-line options, placed before the emulator's own.
+    #[serde(default)]
+    pub args: String,
+}
+
+impl GameSettings {
+    pub fn is_empty(&self) -> bool {
+        self.emulator.is_none() && self.fullscreen.is_none() && self.args.trim().is_empty()
+    }
 }
 
 fn default_true() -> bool {
@@ -76,6 +103,8 @@ impl Default for Config {
             app_fullscreen: false,
             ui_scale: 0.0,
             lite_effects: None,
+            emu_europe_fr: true,
+            games: HashMap::new(),
         }
     }
 }

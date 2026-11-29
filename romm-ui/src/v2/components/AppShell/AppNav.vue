@@ -54,6 +54,7 @@ const scrolled = computed(
     }"
   >
     <nav class="r-v2-nav">
+      <div class="r-v2-nav__left">
       <router-link to="/" class="r-v2-nav__logo" :aria-label="t('common.home')">
         <!-- AetherPlay: app branding instead of the RomM logo. -->
         <RImg
@@ -67,6 +68,9 @@ const scrolled = computed(
           Aether<span>Play</span>
         </span>
       </router-link>
+      <!-- AetherPlay: date and time next to the logo, balancing the bar. -->
+      <ConsoleStatus part="clock" />
+      </div>
 
       <div class="r-v2-nav__center">
         <RSliderBtnGroup
@@ -185,6 +189,13 @@ const scrolled = computed(
   height: 22px;
   width: auto;
   display: block;
+}
+
+.r-v2-nav__left {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  min-width: 0;
 }
 
 .r-v2-nav__center {

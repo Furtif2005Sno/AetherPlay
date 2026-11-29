@@ -43,6 +43,14 @@ export interface AppSettings {
   quit_combo: boolean;
   web_pad: boolean;
   app_fullscreen: boolean;
+  emu_europe_fr: boolean;
+}
+
+/** A game's own emulator settings (null / empty = the console's). */
+export interface GameSettings {
+  emulator: string | null;
+  fullscreen: boolean | null;
+  args: string;
 }
 
 export interface Emulator {
@@ -105,6 +113,13 @@ export interface DisplayInfo {
 
 export const app = {
   settings: () => invoke<AppSettings>("get_settings"),
+  gameSettings: (romId: number, platform: string) =>
+    invoke<{ settings: GameSettings; emulators: [string, string][]; console_emulator: string | null }>(
+      "game_settings",
+      { romId, platform },
+    ),
+  setGameSettings: (romId: number, settings: GameSettings) => invoke<void>("set_game_settings", { romId, settings }),
+  openEmulator: (platform: string, emulator: string | null) => invoke<string>("open_emulator", { platform, emulator }),
   displayInfo: () => invoke<DisplayInfo>("display_info"),
   setUiScale: (scale: number) => invoke<void>("set_ui_scale", { scale }),
   setLiteEffects: (lite: boolean | null) => invoke<void>("set_lite_effects", { lite }),
@@ -120,7 +135,7 @@ export const app = {
     invoke<void>("set_platform_emulator", { platform, id }),
   setSaveDir: (id: string, path: string | null) => invoke<void>("set_save_dir", { id, path }),
   saveDirs: () => invoke<Record<string, string[]>>("save_dirs"),
-  setOption: (name: "fullscreen" | "quit_combo" | "web_pad" | "app_fullscreen", value: boolean) => invoke<void>("set_option", { name, value }),
+  setOption: (name: "fullscreen" | "quit_combo" | "web_pad" | "app_fullscreen" | "emu_europe_fr", value: boolean) => invoke<void>("set_option", { name, value }),
   pickPath: (directory: boolean, title: string) => invoke<string | null>("pick_path", { directory, title }),
   cacheList: () => invoke<CacheEntry[]>("cache_list"),
   cacheDelete: (path: string) => invoke<void>("cache_delete", { path }),

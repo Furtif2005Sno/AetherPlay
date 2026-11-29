@@ -200,6 +200,77 @@ pub fn register_external_content(ini: &Path, dir: &Path) -> Result<(), String> {
     std::fs::write(ini, lines.join("\n") + "\n").map_err(|e| e.to_string())
 }
 
+/// Region Europe and French for a yuzu-family emulator (Eden, Eglantine), in
+/// section `[System]` of its `qt-config.ini` (`region_index`: 2 = Europe,
+/// `language_index`: 2 = French). A value the player chose in the emulator
+/// (`…\default=false`) is left alone. Returns whether the file changed.
+pub fn set_europe_french(ini: &Path) -> Result<bool, String> {
+    let text = std::fs::read_to_string(ini).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let start = match lines.iter().position(|l| l.trim() == "[System]") {
+        Some(i) => i,
+        None => {
+            lines.push("[System]".into());
+            lines.len() - 1
+        }
+    };
+    let mut changed = false;
+    for (key, value) in [("region_index", "2"), ("language_index", "2")] {
+        let end = lines[start + 1..].iter().position(|l| l.starts_with('[')).map_or(lines.len(), |i| start + 1 + i);
+        let flag = format!(r"{key}\default=");
+        let chosen = lines[start + 1..end].iter().any(|l| l.strip_prefix(flag.as_str()).is_some_and(|v| v.trim() == "false"));
+        if chosen {
+            continue;
+        }
+        let plain = format!("{key}=");
+        let mut section: Vec<String> = lines[start + 1..end]
+            .iter()
+            .filter(|l| !l.starts_with(&flag) && !l.starts_with(&plain))
+            .cloned()
+            .collect();
+        section.push(format!("{flag}false"));
+        section.push(format!("{plain}{value}"));
+        lines.splice(start + 1..end, section);
+        changed = true;
+    }
+    if changed {
+        if let Some(parent) = ini.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(ini, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    }
+    Ok(changed)
+}
+
+/// Splits a game's extra options like a shell would (quotes group words).
+pub fn split_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    for c in s.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                any = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
 /// On macOS users pick the `.app` bundle; run the binary inside it.
 fn executable(path: &str) -> Result<PathBuf, String> {
     let p = Path::new(path);
@@ -322,6 +393,28 @@ pub fn command(
     Ok(cmd)
 }
 
+/// Starts the emulator without a game (its own settings), detached.
+pub fn open_alone(path: &str) -> Result<(), String> {
+    let exe = executable(path)?;
+    let mut cmd = std::process::Command::new(&exe);
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(target_os = "linux")]
+    for (key, value) in appimage_env_cleanup(std::env::vars()) {
+        match value {
+            Some(v) => cmd.env(key, v),
+            None => cmd.env_remove(key),
+        };
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// AetherPlay's AppImage points library / GTK / GStreamer variables into its
 /// own image; inherited, they break the emulators (often AppImages too).
 /// Returns the variables to change: entries inside the image are dropped,
@@ -402,5 +495,28 @@ mod tests {
         assert_eq!(resolve("psx", &paths, &pref).unwrap().0.id, "retroarch");
         paths.remove("retroarch");
         assert_eq!(resolve("psx", &paths, &pref).unwrap().0.id, "duckstation");
+    }
+
+    #[test]
+    fn europe_french_keeps_player_choice() {
+        let dir = std::env::temp_dir().join(format!("aep-region-{}", std::process::id()));
+        let ini = dir.join("qt-config.ini");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(&ini, "[System]\nregion_index\\default=true\nregion_index=1\nlanguage_index\\default=false\nlanguage_index=3\n[UI]\nx=1\n").unwrap();
+        assert!(super::set_europe_french(&ini).unwrap());
+        let out = std::fs::read_to_string(&ini).unwrap();
+        assert!(out.contains("region_index\\default=false\nregion_index=2"));
+        assert!(out.contains("language_index=3") && !out.contains("language_index=2"));
+        assert!(out.contains("[UI]\nx=1"));
+        assert!(!super::set_europe_french(&ini).unwrap());
+        let fresh = dir.join("new.ini");
+        assert!(super::set_europe_french(&fresh).unwrap());
+        assert!(std::fs::read_to_string(&fresh).unwrap().contains("language_index=2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_args_quotes() {
+        assert_eq!(super::split_args(r#" -a  "b c" '' d"#), vec!["-a", "b c", "", "d"]);
     }
 }

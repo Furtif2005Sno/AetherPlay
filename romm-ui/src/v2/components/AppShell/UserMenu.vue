@@ -21,7 +21,6 @@ import {
   RBtn,
   RChip,
   RDivider,
-  RIcon,
   RMenu,
   RMenuItem,
 } from "@v2/lib";
@@ -151,14 +150,7 @@ async function onLogout() {
         >
           <RAvatar :image="avatarSrc" size="30" />
         </RBadge>
-        <span class="r-v2-user__name">
-          {{ user?.username ?? "Guest" }}
-        </span>
-        <RIcon
-          icon="mdi-chevron-down"
-          size="16"
-          class="r-v2-user__chevron r-chevron-toggle"
-        />
+        <!-- AetherPlay: the avatar alone (the name is in the menu's header). -->
       </RBtn>
     </template>
 
@@ -381,7 +373,7 @@ async function onLogout() {
   background: var(--r-color-surface) !important;
   border: 1px solid var(--r-color-border-strong) !important;
   border-radius: var(--r-radius-pill) !important;
-  padding: 3px 12px 3px 3px !important;
+  padding: 3px !important;
   color: var(--r-color-fg) !important;
   height: var(--r-nav-pill-h) !important;
   min-width: 0 !important;

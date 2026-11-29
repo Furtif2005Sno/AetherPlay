@@ -96,6 +96,12 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - La sauvegarde de l'invité n'est pas envoyée (elle contient la partie de l'hôte).
 - Pas disponible pour les émulateurs sans netplay (Switch, PS2…).
 
+## Réglages par jeu
+
+- Sur la page d'un jeu, « Émulateur pour ce jeu » : émulateur, plein écran et options de lancement propres à ce jeu (vide = ceux de la console).
+- « Ouvrir l'émulateur » le lance seul pour changer ses propres réglages (Eden et Eglantine gardent aussi des réglages par jeu : clic droit sur le jeu > Propriétés).
+- Eden et Eglantine démarrent en région Europe et en français, tant que la région ou la langue n'a pas été choisie dans l'émulateur (option dans Paramètres > Lancement des jeux).
+
 ## Consoles portables et Linux
 
 - **Taille de l'interface** : sur une console portable sous Linux (ROG Ally, Legion Go, Steam Deck…, sous SteamOS, Bazzite ou un bureau KDE), l'interface est agrandie toute seule selon l'écran (1080p → 150 %). Réglable dans Réglages › AetherPlay › Affichage (Auto, 75 à 200 %).

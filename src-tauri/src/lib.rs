@@ -46,6 +46,7 @@ struct Settings {
     quit_combo: bool,
     web_pad: bool,
     app_fullscreen: bool,
+    emu_europe_fr: bool,
 }
 
 #[tauri::command]
@@ -62,6 +63,7 @@ fn get_settings(app: AppHandle) -> Settings {
         quit_combo: cfg.quit_combo,
         web_pad: cfg.web_pad,
         app_fullscreen: cfg.app_fullscreen,
+        emu_europe_fr: cfg.emu_europe_fr,
     }
 }
 
@@ -102,6 +104,61 @@ fn set_platform_emulator(app: AppHandle, platform: String, id: Option<String>) -
         None => cfg.platform_emulators.remove(&platform),
     };
     config::save(&app, &cfg)
+}
+
+/// A game's emulator settings, with the emulators it can use (configured
+/// ones for its console) and the one the console uses.
+#[derive(Serialize)]
+struct GameEmuSettings {
+    settings: config::GameSettings,
+    emulators: Vec<(String, String)>,
+    console_emulator: Option<String>,
+}
+
+#[tauri::command]
+async fn game_settings(app: AppHandle, rom_id: u64, platform: String) -> Result<GameEmuSettings, String> {
+    let cfg = config::load(&app);
+    let emulators = emulators::catalog()
+        .iter()
+        .filter(|e| e.platforms.contains(&platform))
+        .filter(|e| cfg.emulator_paths.get(&e.id).is_some_and(|p| !p.is_empty()))
+        .map(|e| (e.id.clone(), e.name.clone()))
+        .collect();
+    let console_emulator =
+        emulators::resolve(&platform, &cfg.emulator_paths, &cfg.platform_emulators).map(|(e, _)| e.name.clone());
+    Ok(GameEmuSettings { settings: cfg.games.get(&rom_id.to_string()).cloned().unwrap_or_default(), emulators, console_emulator })
+}
+
+#[tauri::command]
+fn set_game_settings(app: AppHandle, rom_id: u64, settings: config::GameSettings) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    if settings.is_empty() {
+        cfg.games.remove(&rom_id.to_string());
+    } else {
+        cfg.games.insert(rom_id.to_string(), settings);
+    }
+    config::save(&app, &cfg)
+}
+
+/// Starts the game's emulator alone, to change its own settings (yuzu-family
+/// emulators keep per-game settings: right click on the game > Properties).
+#[tauri::command]
+fn open_emulator(app: AppHandle, platform: String, emulator: Option<String>) -> Result<String, String> {
+    let cfg = config::load(&app);
+    let mut preferred = cfg.platform_emulators.clone();
+    if let Some(id) = emulator {
+        preferred.insert(platform.clone(), id);
+    }
+    let (emu, exe) = emulators::resolve(&platform, &cfg.emulator_paths, &preferred)
+        .ok_or_else(|| format!("Aucun émulateur configuré pour « {platform} »"))?;
+    if cfg.emu_europe_fr
+        && let Ok(vars) = path_vars(&app)
+        && let Some(ini) = emu.config_ini(exe, &vars)
+    {
+        let _ = emulators::set_europe_french(&ini);
+    }
+    emulators::open_alone(exe).map_err(|e| format!("Impossible de lancer {} : {e}", emu.name))?;
+    Ok(emu.name.clone())
 }
 
 #[tauri::command]
@@ -248,7 +305,15 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     let client = client(&app).map_err(|e| fail("session-expired", e))?;
     let rom = client.rom(rom_id).await.map_err(|e| fail("invalid-request", e))?;
     let cfg = config::load(&app);
-    let (emu, exe) = emulators::resolve(&rom.platform_slug, &cfg.emulator_paths, &cfg.platform_emulators)
+    // The game's own settings (emulator, fullscreen, options), if any.
+    let game = cfg.games.get(&rom_id.to_string()).cloned().unwrap_or_default();
+    let mut preferred = cfg.platform_emulators.clone();
+    if remote.is_none()
+        && let Some(id) = &game.emulator
+    {
+        preferred.insert(rom.platform_slug.clone(), id.clone());
+    }
+    let (emu, exe) = emulators::resolve(&rom.platform_slug, &cfg.emulator_paths, &preferred)
         .ok_or_else(|| fail("no-emulator-configured", format!("Aucun émulateur configuré pour « {} »", rom.platform_slug)))?;
     if remote.is_some() && emu.cores.is_empty() {
         return Err(fail(
@@ -305,6 +370,16 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     if rom.multi && let Some(ini) = emu.config_ini(exe, &vars) {
         emulators::register_external_content(&ini, &dest)
             .map_err(|e| fail("launch-failed", format!("Configuration des mises à jour/DLC : {e}")))?;
+    }
+    // Eden/Eglantine: region Europe and French unless chosen in the emulator.
+    if cfg.emu_europe_fr
+        && let Some(ini) = emu.config_ini(exe, &vars)
+    {
+        match emulators::set_europe_french(&ini) {
+            Ok(true) => shell::log(&app, &format!("{} : région Europe, langue française", emu.name)),
+            Ok(false) => {}
+            Err(e) => shell::log(&app, &format!("{} : région/langue non écrites ({e})", emu.name)),
+        }
     }
     // RetroTogether: virtual controllers recreated in player order (J1 = port 1).
     let _ = tauri::async_runtime::spawn_blocking(phone::order_players).await;
@@ -486,6 +561,11 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         Some(mode) => netplay::arguments(mode, &netplay::config_dir(&data_dir)).map_err(|e| fail("launch-failed", e))?,
         None => (Vec::new(), None),
     };
+    let mut extra = extra;
+    extra.extend(emulators::split_args(&game.args));
+    if !game.is_empty() {
+        shell::log(&app, &format!("launch rom={rom_id} : réglages du jeu (plein écran {:?}, options {:?})", game.fullscreen, game.args));
+    }
     let guest = matches!(remote, Some(netplay::Mode::Join(_)));
     if let Some(netplay::Mode::Join(s)) = &remote
         && let Err(e) = netplay::set_main_password(std::path::Path::new(exe), &s.password)
@@ -498,7 +578,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         exe,
         &rom.platform_slug,
         &target,
-        fullscreen || cfg.fullscreen,
+        fullscreen || game.fullscreen.unwrap_or(cfg.fullscreen),
         save_dirs.first().map(PathBuf::as_path),
         &extra,
     )
@@ -671,6 +751,7 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
         "fullscreen" => cfg.fullscreen = value,
         "quit_combo" => cfg.quit_combo = value,
         "web_pad" => cfg.web_pad = value,
+        "emu_europe_fr" => cfg.emu_europe_fr = value,
         "app_fullscreen" => {
             cfg.app_fullscreen = value;
             apply_fullscreen(&app, value);
@@ -1077,6 +1158,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            game_settings,
+            set_game_settings,
+            open_emulator,
             toggle_app_fullscreen,
             display_info,
             set_ui_scale,

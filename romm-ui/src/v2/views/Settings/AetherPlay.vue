@@ -307,7 +307,14 @@ onUnmounted(() => {
           description="Démarre les émulateurs en plein écran."
           @update:model-value="(v: boolean) => run(() => app.setOption('fullscreen', v))"
         />
+        <SettingsToggleRow
+          :model-value="settings.emu_europe_fr"
+          title="Région Europe, en français"
+          description="Eden et Eglantine démarrent en région Europe et en français, tant que tu n'as pas choisi autre chose dans l'émulateur."
+          @update:model-value="(v: boolean) => run(() => app.setOption('emu_europe_fr', v))"
+        />
       </div>
+      <p class="aep-muted">Chaque jeu peut avoir ses propres réglages : bouton « Émulateur pour ce jeu » sur sa page.</p>
     </SettingsSection>
 
     <SettingsSection title="Affichage" icon="mdi-monitor">

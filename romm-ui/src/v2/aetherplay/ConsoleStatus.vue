@@ -6,6 +6,8 @@ import { RIcon, RTooltip } from "@v2/lib";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { app, isAetherPlay, type PadPower } from "@/v2/aetherplay/api";
 
+/** `clock`: date and time (next to the logo); `icons`: the rest (right). */
+const props = withDefaults(defineProps<{ part?: "clock" | "icons" }>(), { part: "icons" });
 const now = ref(new Date());
 const online = ref(true);
 const pads = ref<PadPower[]>([]);
@@ -81,7 +83,10 @@ const onFs = (e: Event) => (fullscreen.value = !!(e as CustomEvent<boolean>).det
 const onNet = () => (online.value = navigator.onLine);
 
 onMounted(async () => {
-  clock = window.setInterval(() => (now.value = new Date()), 1000);
+  if (props.part === "clock") {
+    clock = window.setInterval(() => (now.value = new Date()), 1000);
+    return;
+  }
   slow = window.setInterval(refresh, 5000);
   void refresh();
   window.addEventListener("aep-fullscreen", onFs);
@@ -103,7 +108,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="aep-status">
+  <div v-if="part === 'clock'" class="aep-status aep-status--clock">
+    <span class="aep-status__clock">
+      <span class="aep-status__time">{{ time }}</span>
+      <span class="aep-status__date">{{ date }}</span>
+    </span>
+  </div>
+  <div v-else class="aep-status">
     <RTooltip :text="padsLabel" location="bottom">
       <template #activator="{ props: tip }">
         <span v-bind="tip" class="aep-status__item" :class="{ 'aep-status__item--off': !padCount }">
@@ -132,10 +143,6 @@ onUnmounted(() => {
         </span>
       </template>
     </RTooltip>
-    <span class="aep-status__clock">
-      <span class="aep-status__date">{{ date }}</span>
-      <span class="aep-status__time">{{ time }}</span>
-    </span>
     <RTooltip v-if="isAetherPlay()" :text="fullscreen ? 'Quitter le plein écran (F11)' : 'Plein écran (F11)'" location="bottom">
       <template #activator="{ props: tip }">
         <button
@@ -217,9 +224,19 @@ onUnmounted(() => {
   outline: 2px solid var(--r-color-brand-primary, #8b5cf6);
   outline-offset: 2px;
 }
-/* Narrow windows: the clock alone. */
+.aep-status--clock {
+  margin: 0 0 0 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--r-color-border, rgba(255, 255, 255, 0.12));
+  height: 22px;
+}
+/* Narrow windows: time and battery only. */
 html[data-bp~="sm-and-down"] .aep-status__date,
 html[data-bp~="sm-and-down"] .aep-status__item:not(.aep-status__battery) {
   display: none;
+}
+html[data-bp~="xs"] .aep-status--clock {
+  margin-left: 8px;
+  padding-left: 8px;
 }
 </style>
