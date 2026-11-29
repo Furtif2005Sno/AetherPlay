@@ -99,7 +99,8 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 ## Consoles portables et Linux
 
 - **Taille de l'interface** : sur une console portable sous Linux (ROG Ally, Legion Go, Steam Deck…, sous SteamOS, Bazzite ou un bureau KDE), l'interface est agrandie toute seule selon l'écran (1080p → 150 %). Réglable dans Réglages › AetherPlay › Affichage (Auto, 75 à 200 %).
-- **Effets visuels allégés** : sous Linux, sans flous ni fond animé par défaut, le navigateur intégré (WebKitGTK) étant lent avec. Désactivable au même endroit. AetherPlay coupe aussi le rendu DMA-BUF de WebKitGTK (source de lenteurs et d'écrans noirs), sauf si `WEBKIT_DISABLE_DMABUF_RENDERER` est déjà défini.
+- **Effets visuels allégés** : sous Linux, sans flous ni fond animé par défaut, le navigateur intégré (WebKitGTK) étant lent avec. Désactivable au même endroit.
+- **Fichiers ouverts** : WebKitGTK garde un fichier ouvert par morceau d'image ; avec des centaines de jaquettes il dépassait la limite par défaut de Linux (1024), d'où lenteurs et plantages (« Too many open files »). AetherPlay relève cette limite au maximum permis au démarrage.
 
 ## SteamOS : installation
 

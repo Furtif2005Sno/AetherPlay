@@ -6,20 +6,37 @@
 //!   (screen height / 720, so 1080p → 150 %), or to the size chosen in the
 //!   settings.
 //! * WebKitGTK (the Linux webview) is slow with the full-screen blurs of
-//!   the interface and with its DMA-BUF renderer on some drivers: lighter
-//!   effects by default on Linux (a setting), and that renderer off unless
-//!   the user set it.
+//!   the interface: lighter effects by default on Linux (a setting).
+//! * WebKitGTK keeps a file open per image tile / shared buffer; with the
+//!   hundreds of covers of the library it ran past the default limit of
+//!   1024 open files ("Failed to create shared memory: Too many open
+//!   files"): images stopped drawing, the interface crawled and could
+//!   crash. The limit is raised to what the system allows.
 
 use crate::config;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-/// Before the webview exists: environment for WebKitGTK.
+/// Before the webview exists (Linux): as many open files as allowed.
 pub fn prepare() {
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
-        // SAFETY: called first thing in `run`, before any other thread starts.
-        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    raise_open_files();
+}
+
+#[cfg(target_os = "linux")]
+fn raise_open_files() {
+    // SAFETY: plain libc calls on a local struct.
+    unsafe {
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) != 0 {
+            return;
+        }
+        // Some systems report an unlimited hard limit that setrlimit refuses.
+        let target = if lim.rlim_max == libc::RLIM_INFINITY { 524_288 } else { lim.rlim_max };
+        if lim.rlim_cur < target {
+            lim.rlim_cur = target;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+        }
     }
 }
 
