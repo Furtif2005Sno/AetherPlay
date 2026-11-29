@@ -17,7 +17,7 @@ struct Guid([u8; 16]);
 
 /// SDL_GamepadBinding: input type + union, output type + union (all 32-bit).
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct Binding {
     input_type: c_int,
     input: [c_int; 3],
@@ -86,6 +86,7 @@ const BUTTONS: [(&str, Source); 22] = [
 ];
 
 /// A connected controller as the emulator will see it.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Pad {
     pub name: String,
     /// Device path (HID path on Windows), to match Bluetooth phones.
@@ -142,6 +143,7 @@ pub fn phone_mapping(guid: &str) -> String {
 /// What SDL sees: the gamepads, and SDL mappings for Android controllers
 /// connected over Bluetooth (SDL does not know them; the emulators get these
 /// through SDL_GAMECONTROLLERCONFIG).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Detected {
     pub pads: Vec<Pad>,
     pub phone_mappings: Vec<String>,
@@ -150,14 +152,74 @@ pub struct Detected {
     pub phones: Vec<PhoneDevice>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PhoneDevice {
     pub name: String,
     pub vendor: u16,
     pub product: u16,
 }
 
-/// Lists gamepads through `lib` with the hints Eden/Eglantine set by default.
+/// Argument of the child process that runs the detection (see `detect`).
+pub const DETECT_ARG: &str = "--aep-detect-pads";
+
+/// Lists gamepads through `lib`. Outside Windows the detection runs in a
+/// child process: there SDL3 is the system's library loaded next to the
+/// AppImage's own ones, and a crash in it closed AetherPlay (opening the
+/// settings, which list the controllers, crashed the app on SteamOS).
 pub fn detect(lib: &Path) -> Result<Detected, String> {
+    if cfg!(windows) { detect_here(lib) } else { detect_isolated(lib) }
+}
+
+fn detect_isolated(lib: &Path) -> Result<Detected, String> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let child = Command::new(exe)
+        .arg(DETECT_ARG)
+        .arg(lib)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("détection des manettes : {e}"))?;
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    let out = match rx.recv_timeout(std::time::Duration::from_secs(12)) {
+        Ok(out) => out.map_err(|e| e.to_string())?,
+        Err(_) => {
+            #[cfg(unix)]
+            let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
+            return Err("détection des manettes trop longue".into());
+        }
+    };
+    if !out.status.success() {
+        return Err(format!("la détection des manettes (SDL3) a échoué ({})", out.status));
+    }
+    let res: Result<Detected, String> =
+        serde_json::from_slice(&out.stdout).map_err(|e| format!("détection des manettes : {e}"))?;
+    res
+}
+
+/// In the child process: prints the detection as JSON. True when this
+/// process is such a child (it must then exit without opening a window).
+pub fn run_detect_child() -> bool {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_none_or(|a| a != DETECT_ARG) {
+        return false;
+    }
+    let res = match args.get(2) {
+        Some(lib) => detect_here(Path::new(lib)),
+        None => Err("bibliothèque SDL3 manquante".into()),
+    };
+    println!("{}", serde_json::to_string(&res).unwrap_or_else(|_| "{\"Err\":\"json\"}".into()));
+    true
+}
+
+/// Lists gamepads through `lib` with the hints Eden/Eglantine set by default.
+fn detect_here(lib: &Path) -> Result<Detected, String> {
     // SAFETY: the symbols are SDL3's public C API with the signatures below.
     unsafe {
         let sdl = Library::new(lib).map_err(|e| format!("SDL3 : {e}"))?;

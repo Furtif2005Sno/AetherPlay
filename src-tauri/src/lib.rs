@@ -1025,6 +1025,27 @@ fn phone_forget(app: AppHandle) -> Result<(), String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// A Rust panic also goes to aetherplay.log (with where it happened), not
+/// only to a terminal nobody sees.
+fn install_crash_log(app: &AppHandle) {
+    let Ok(dir) = app.path().app_local_data_dir() else { return };
+    let file = dir.join("logs").join("aetherplay.log");
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+            let _ = writeln!(f, "{now} PLANTAGE : {info}");
+        }
+        default(info);
+    }));
+}
+
+/// See controller::detect: true when this process only lists controllers.
+pub fn detect_child() -> bool {
+    controller::run_detect_child()
+}
+
 pub fn run() {
     display::prepare();
     tauri::Builder::default()
@@ -1038,6 +1059,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { responder.respond(shell::handle(&app, req).await) });
         })
         .setup(|app| {
+            install_crash_log(app.handle());
             shell::create_main_window(app.handle())?;
             display::apply(app.handle());
             gamepad::spawn_watcher(app.handle().clone());
