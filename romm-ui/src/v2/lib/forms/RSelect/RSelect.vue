@@ -16,6 +16,7 @@
 // styled by `.r-select__item`. `dividerAfter` draws a divider below the
 // rows it matches. `#append-label` adds a trailing well that mirrors the
 // inline prefix label; `info` fills it with an info icon and tooltip.
+import { isPadEvent } from "@/v2/composables/useGamepad";
 import {
   autoUpdate,
   flip,
@@ -796,6 +797,10 @@ function scrollActiveIntoView() {
 
 function onActivatorKey(evt: KeyboardEvent) {
   if (props.disabled || props.readonly) return;
+  // AetherPlay: with the controller, up / down on a closed select move on
+  // to the next control (spatial navigation); A opens it. It used to open
+  // as soon as the D-pad crossed it.
+  if (!isOpen.value && isPadEvent(evt) && (evt.key === "ArrowDown" || evt.key === "ArrowUp")) return;
   switch (evt.key) {
     case "ArrowDown":
       evt.preventDefault();
