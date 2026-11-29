@@ -114,6 +114,8 @@ const ARROWS = {
 } satisfies Record<string, Binding>;
 
 const ESCAPE: Binding = { key: "Escape", code: "Escape" };
+// Fields the controller keyboard can type into.
+const TEXT_INPUT_TYPES = new Set(["text", "search", "email", "url", "tel", "password", "number", ""]);
 const PAGE_UP: Binding = { key: "PageUp", code: "PageUp" };
 const PAGE_DOWN: Binding = { key: "PageDown", code: "PageDown" };
 
@@ -209,6 +211,14 @@ export function useGamepad() {
       return;
     }
     const active = document.activeElement;
+    // AetherPlay: A on a text field opens the controller keyboard.
+    if (
+      (active instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(active.type) && !active.readOnly) ||
+      (active instanceof HTMLTextAreaElement && !active.readOnly)
+    ) {
+      window.dispatchEvent(new CustomEvent("aep-osk-open", { detail: active }));
+      return;
+    }
     // Pressing A inside a field shouldn't re-submit the form on every press.
     if (!(active instanceof HTMLElement) || isEditable(active)) return;
     const now = performance.now();
@@ -387,14 +397,18 @@ export function useGamepad() {
               // Before dispatching, so handlers focus with the pad's ring.
               onAnyInput();
               if (!gameOwnsInput) {
+                // The controller keyboard reads X / Y / LB / RB / Start
+                // itself (gamepad:buttondown), without their usual actions.
+                const oskOpen = !!document.getElementById("aep-osk");
+                const oskOwned = oskOpen && !OVERLAY_SAFE_BUTTONS.has(i) && !binding;
                 const suppressed =
-                  (overlayOverGame || modalOpen) && !OVERLAY_SAFE_BUTTONS.has(i);
+                  !oskOwned && (overlayOverGame || modalOpen) && !OVERLAY_SAFE_BUTTONS.has(i);
                 const duplicate = firedThisFrame.has(i);
                 firedThisFrame.add(i);
                 if (duplicate) {
                   // Same press seen on another pad this frame.
                 } else if (binding) dispatchKey(binding);
-                else if (!actionsDisabled && !suppressed) action?.();
+                else if (!actionsDisabled && !suppressed && !oskOwned) action?.();
                 // Fire the CustomEvent on every press edge so views can
                 // bind to buttons we don't otherwise reserve.
                 if (!suppressed && !duplicate) {

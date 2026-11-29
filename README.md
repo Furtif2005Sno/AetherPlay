@@ -74,6 +74,7 @@ L'app iPhone (`ios/`, SwiftUI, projet généré par XcodeGen) reprend la manette
 AetherPlay se pilote entièrement à la manette, comme une console :
 - **Commandes affichées en bas à droite**, selon le contexte (A ouvrir / valider, B retour, X options du jeu, Y rechercher, LB / RB onglets, LT / RT page, Start menu), avec les noms de boutons de la manette branchée (Xbox, PlayStation, Nintendo). Une action indisponible n'est jamais affichée.
 - **Focus jamais perdu :** il revient tout seul après une fenêtre, un changement de page ou un retour (sur l'élément d'avant) ; une fenêtre ou un menu ouvert bloque les boutons qui agiraient derrière ; un même appui vu par deux manettes (Steam Input…) ne compte qu'une fois ; après un jeu, rien ne réagit tant que les boutons ne sont pas relâchés.
+- **Clavier virtuel** : A sur un champ de texte (recherche…) ouvre un clavier AZERTY à la manette ; le texte arrive au fil de la frappe. X efface, Y espace, LB majuscule, RB symboles et accents, Start valide, B ferme.
 - **Plein écran** : F11, le bouton en haut à droite ou Réglages › AetherPlay › Affichage (gardé au démarrage suivant).
 - **Barre du haut** : manettes (et batterie quand elles la donnent), connexion au serveur RomM, date et heure.
 

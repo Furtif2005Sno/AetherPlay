@@ -11,7 +11,7 @@ import { PLAYER_ROUTE } from "@/v2/composables/useGamepad";
 import { hasOpenEscapable } from "@/v2/lib/overlays/RDialog/escapeStack";
 import { isEditable } from "@/v2/utils/editable";
 
-type Btn = "a" | "b" | "x" | "y" | "lb" | "lt" | "start";
+type Btn = "a" | "b" | "x" | "y" | "lb" | "rb" | "lt" | "start";
 type Family = "xbox" | "ps" | "nintendo";
 interface Hint {
   btn: Btn;
@@ -26,6 +26,8 @@ const GLYPHS: Record<Family, Record<Btn | "rb" | "rt", string>> = {
   nintendo: { a: "B", b: "A", x: "Y", y: "X", lb: "L", rb: "R", lt: "ZL", rt: "ZR", start: "+" },
 };
 
+// `inline`: drawn inside the controller keyboard (its own shortcuts).
+const props = defineProps<{ inline?: boolean }>();
 const route = useRoute();
 const playing = storePlaying();
 const hints = ref<Hint[]>([]);
@@ -55,7 +57,20 @@ function scrollable(el: Element | null): boolean {
 }
 
 function compute(): Hint[] {
+  if (props.inline && !document.getElementById("aep-osk")) return [];
   if (playing.playing || playing.stageActive) return [];
+  if (document.getElementById("aep-osk")) {
+    if (!props.inline) return [];
+    return [
+      { btn: "a", label: "Touche" },
+      { btn: "x", label: "Effacer" },
+      { btn: "y", label: "Espace" },
+      { btn: "lb", label: "Maj" },
+      { btn: "rb", label: "Symboles" },
+      { btn: "start", label: "OK" },
+      { btn: "b", label: "Fermer" },
+    ];
+  }
   const modal = hasOpenEscapable() || !!document.getElementById("aep-update");
   if (modal) {
     return [
@@ -67,7 +82,13 @@ function compute(): Hint[] {
   const f = document.activeElement as HTMLElement | null;
   const lost = focusLost();
   if (lost) out.push({ btn: "a", label: "Sélectionner" });
-  else if (f && !isEditable(f)) {
+  else if (
+    f &&
+    ((f instanceof HTMLInputElement && !f.readOnly && /^(text|search|email|url|tel|password|number|)$/.test(f.type)) ||
+      (f instanceof HTMLTextAreaElement && !f.readOnly))
+  ) {
+    out.push({ btn: "a", label: "Clavier" });
+  } else if (f && !isEditable(f)) {
     const card = f.closest(".r-gc");
     const toggles = f.matches("[role='switch'], [role='checkbox'], input[type='checkbox']");
     // A short button name says it best ("Jouer", "Télécharger"…).
@@ -120,7 +141,12 @@ const glyph = (b: Btn | "rb" | "rt") => GLYPHS[family.value][b];
 
 <template>
   <Transition name="aep-hints">
-    <div v-if="hints.length" class="aep-hints" role="note" aria-label="Commandes de la manette">
+    <div
+      v-if="hints.length"
+      :class="['aep-hints', { 'aep-hints--inline': inline }]"
+      role="note"
+      aria-label="Commandes de la manette"
+    >
       <span v-for="h in hints" :key="h.btn" class="aep-hint">
         <kbd :class="['aep-glyph', `aep-glyph--${family}-${h.btn}`, { 'aep-glyph--wide': glyph(h.btn).length > 1 }]">{{
           glyph(h.btn)
@@ -201,6 +227,16 @@ const glyph = (b: Btn | "rb" | "rt") => GLYPHS[family.value][b];
 .aep-hints-leave-to {
   opacity: 0;
   transform: translateY(6px);
+}
+.aep-hints--inline {
+  position: static;
+  align-self: flex-end;
+  margin-top: 4px;
+  box-shadow: none;
+  background: transparent;
+  backdrop-filter: none;
+  border: 0;
+  padding: 0 4px;
 }
 /* Phones: the bottom tab bar lives there. */
 html[data-bp~="sm-and-down"] .aep-hints {

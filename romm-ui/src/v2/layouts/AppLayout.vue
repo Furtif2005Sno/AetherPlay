@@ -20,6 +20,7 @@ import storePlaying from "@/stores/playing";
 import { useStreamingStore } from "@/stores/streaming";
 import ConsoleHints from "@/v2/aetherplay/ConsoleHints.vue";
 import { installFocusGuard } from "@/v2/aetherplay/focusGuard";
+import PadKeyboard from "@/v2/aetherplay/PadKeyboard.vue";
 import RemotePlayInvites from "@/v2/aetherplay/RemotePlayInvites.vue";
 import AppNav from "@/v2/components/AppShell/AppNav.vue";
 import BackgroundArt from "@/v2/components/AppShell/BackgroundArt.vue";
@@ -242,6 +243,7 @@ onBeforeUnmount(() => {
     <GlobalDialogs />
     <RemotePlayInvites />
     <ConsoleHints />
+    <PadKeyboard />
     <SoundtrackMiniPlayer />
     <DebugOverlay v-if="debugEnabled" />
     <CrtOverlay />
