@@ -559,3 +559,22 @@ html.r-v2-reduced-motion {
     background-color: var(--r-color-cover-placeholder);
   }
 }
+
+/* AetherPlay: lighter effects (Réglages › AetherPlay › Affichage, on by
+   default under Linux, whose webview is slow with large blurs). Same art
+   removal as reduced motion, no backdrop blur anywhere, no per-cover blur;
+   animations are kept. */
+html.aep-lite .r-v2-bg,
+html.aep-lite .r-v2-bg__overlay {
+  display: none;
+}
+html.aep-lite *,
+html.aep-lite *::before,
+html.aep-lite *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.aep-lite .game-cover__img--reveal {
+  filter: none;
+  scale: 1;
+}

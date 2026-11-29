@@ -188,6 +188,16 @@
       return new Response(empty ? null : res.body, { status: res.status, headers: res.headers });
     };
   }
+  // Lighter effects (display.rs): set before the interface paints.
+  {
+    const apply = () =>
+      tauri()?.core.invoke("display_info").then((d) => {
+        document.documentElement.classList.toggle("aep-lite", !!d.lite);
+      }).catch(() => {});
+    if (tauri()) apply();
+    else window.addEventListener("DOMContentLoaded", apply, { once: true });
+  }
+
   // F11: AetherPlay in fullscreen / windowed (remembered for the next start).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "F11" || !tauri()) return;
@@ -278,7 +288,7 @@
       : "linux";
 
   window.rommNative = {
-    shellVersion: "AetherPlay 0.8.1",
+    shellVersion: "AetherPlay 0.8.2",
     os,
     capabilities: ["launch-stage", "platform-support-all", "save-sync", "multi-disc", "launch-fullscreen"],
     launch: (request) => tauri().core.invoke("native_launch", { request }),

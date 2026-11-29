@@ -96,6 +96,11 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - La sauvegarde de l'invité n'est pas envoyée (elle contient la partie de l'hôte).
 - Pas disponible pour les émulateurs sans netplay (Switch, PS2…).
 
+## Consoles portables et Linux
+
+- **Taille de l'interface** : sur une console portable sous Linux (ROG Ally, Legion Go, Steam Deck…, sous SteamOS, Bazzite ou un bureau KDE), l'interface est agrandie toute seule selon l'écran (1080p → 150 %). Réglable dans Réglages › AetherPlay › Affichage (Auto, 75 à 200 %).
+- **Effets visuels allégés** : sous Linux, sans flous ni fond animé par défaut, le navigateur intégré (WebKitGTK) étant lent avec. Désactivable au même endroit. AetherPlay coupe aussi le rendu DMA-BUF de WebKitGTK (source de lenteurs et d'écrans noirs), sauf si `WEBKIT_DISABLE_DMABUF_RENDERER` est déjà défini.
+
 ## SteamOS : installation
 
 1. Passer en **mode Bureau**, télécharger `AetherPlay-SteamOS.AppImage` (lien ci-dessus) et le ranger, par exemple dans `~/Applications`.

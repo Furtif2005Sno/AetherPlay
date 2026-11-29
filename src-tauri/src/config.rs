@@ -45,6 +45,12 @@ pub struct Config {
     /// AetherPlay itself in fullscreen (console-like), off by default.
     #[serde(default)]
     pub app_fullscreen: bool,
+    /// Interface zoom; 0 = automatic (larger on handheld PCs under Linux).
+    #[serde(default)]
+    pub ui_scale: f64,
+    /// Lighter effects (no blurs); None = automatic (on under Linux).
+    #[serde(default)]
+    pub lite_effects: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -68,6 +74,8 @@ impl Default for Config {
             pad_order: Vec::new(),
             web_pad: true,
             app_fullscreen: false,
+            ui_scale: 0.0,
+            lite_effects: None,
         }
     }
 }

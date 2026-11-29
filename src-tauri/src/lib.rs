@@ -1,3 +1,4 @@
+mod display;
 mod bt_link;
 mod bt_phone;
 mod cache;
@@ -705,6 +706,30 @@ fn app_fullscreen_state(app: AppHandle) -> bool {
     app.get_webview_window("main").and_then(|w| w.is_fullscreen().ok()).unwrap_or(false)
 }
 
+/// Interface size and effects (display.rs).
+#[tauri::command]
+fn display_info(app: AppHandle) -> display::Info {
+    display::info(&app)
+}
+
+/// `scale`: zoom (1.0 = 100 %), 0 = automatic.
+#[tauri::command]
+fn set_ui_scale(app: AppHandle, scale: f64) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    cfg.ui_scale = if scale > 0.0 { scale.clamp(0.75, 2.5) } else { 0.0 };
+    config::save(&app, &cfg)?;
+    display::apply(&app);
+    Ok(())
+}
+
+/// `lite`: lighter effects, None = automatic. Applied by reloading the page.
+#[tauri::command]
+fn set_lite_effects(app: AppHandle, lite: Option<bool>) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    cfg.lite_effects = lite;
+    config::save(&app, &cfg)
+}
+
 /// Battery of the controllers AetherPlay reads, when they report it.
 #[tauri::command]
 fn pads_power() -> Vec<gamepad::Power> {
@@ -1001,6 +1026,7 @@ fn phone_forget(app: AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    display::prepare();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1013,6 +1039,7 @@ pub fn run() {
         })
         .setup(|app| {
             shell::create_main_window(app.handle())?;
+            display::apply(app.handle());
             gamepad::spawn_watcher(app.handle().clone());
             phone::start(app.handle().clone());
             updater::spawn(app.handle().clone());
@@ -1023,6 +1050,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             toggle_app_fullscreen,
+            display_info,
+            set_ui_scale,
+            set_lite_effects,
             app_fullscreen_state,
             pads_power,
             set_server,

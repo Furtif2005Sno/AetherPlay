@@ -96,8 +96,18 @@ export interface PadPower {
   wired: boolean;
 }
 
+export interface DisplayInfo {
+  chosen: number;
+  auto: number;
+  lite: boolean;
+  handheld: boolean;
+}
+
 export const app = {
   settings: () => invoke<AppSettings>("get_settings"),
+  displayInfo: () => invoke<DisplayInfo>("display_info"),
+  setUiScale: (scale: number) => invoke<void>("set_ui_scale", { scale }),
+  setLiteEffects: (lite: boolean | null) => invoke<void>("set_lite_effects", { lite }),
   toggleFullscreen: () => invoke<boolean>("toggle_app_fullscreen"),
   fullscreenState: () => invoke<boolean>("app_fullscreen_state"),
   padsPower: () => invoke<PadPower[]>("pads_power"),

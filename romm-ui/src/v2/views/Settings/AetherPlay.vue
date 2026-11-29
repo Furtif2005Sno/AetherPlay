@@ -10,6 +10,7 @@ import {
   type AppSettings,
   type CacheEntry,
   type Emulator,
+  type DisplayInfo,
   type PhoneStatus,
 } from "@/v2/aetherplay/api";
 import SettingsSection from "@/v2/components/Settings/SettingsSection.vue";
@@ -28,6 +29,29 @@ const installs = ref<Record<string, number | string>>({});
 const error = ref("");
 let unlisten: (() => void) | undefined;
 const phone = ref<PhoneStatus | null>(null);
+
+// Interface size and lighter effects (display.rs).
+const display = ref<DisplayInfo | null>(null);
+const scaleItems = [
+  { title: "Auto", value: 0 },
+  ...[0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
+];
+async function loadDisplay() {
+  try {
+    display.value = await app.displayInfo();
+  } catch {
+    display.value = null;
+  }
+}
+async function setScale(v: number) {
+  await run(() => app.setUiScale(v));
+  await loadDisplay();
+}
+async function setLite(v: boolean) {
+  await run(() => app.setLiteEffects(v));
+  document.documentElement.classList.toggle("aep-lite", v);
+  await loadDisplay();
+}
 let phoneTimer: ReturnType<typeof setInterval> | undefined;
 
 // Web controller: address of this computer (private networks first) with the
@@ -256,6 +280,7 @@ onMounted(async () => {
   [catalog.value, installable.value] = await Promise.all([app.catalog(), app.installable()]);
   await refreshPhone();
   phoneTimer = setInterval(refreshPhone, 2000);
+  void loadDisplay();
   await refresh();
   unlisten = await app.onInstallProgress(({ id, done, total }) => {
     if (typeof installs.value[id] === "number" || installs.value[id] === undefined) {
@@ -292,6 +317,32 @@ onUnmounted(() => {
           title="AetherPlay en plein écran"
           description="Interface immersive façon console, sur tout l'écran. Bascule aussi avec F11 ou le bouton en haut à droite ; le choix est gardé au prochain démarrage."
           @update:model-value="(v: boolean) => run(() => app.setOption('app_fullscreen', v))"
+        />
+      </div>
+      <div v-if="display" class="aep-row">
+        <div class="aep-row__info">
+          <div class="aep-row__title">Taille de l'interface</div>
+          <div class="aep-muted">
+            Auto : {{ Math.round(display.auto * 100) }} % sur cet appareil{{
+              display.handheld ? " (console portable détectée)" : ""
+            }}.
+          </div>
+        </div>
+        <RSelect
+          class="aep-scale"
+          :model-value="display.chosen"
+          :items="scaleItems"
+          density="compact"
+          hide-details
+          @update:model-value="(v: unknown) => setScale(v as number)"
+        />
+      </div>
+      <div v-if="display" class="aep-toggles">
+        <SettingsToggleRow
+          :model-value="display.lite"
+          title="Effets visuels allégés"
+          description="Sans flous ni fond animé : l'interface reste fluide sur les machines modestes. Activé par défaut sous Linux (SteamOS, consoles portables)."
+          @update:model-value="(v: boolean) => setLite(v)"
         />
       </div>
     </SettingsSection>
@@ -691,6 +742,9 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 4px;
   margin: 4px 0;
+}
+.aep-scale {
+  max-width: 140px;
 }
 .aep-pin {
   font-family: var(--r-font-mono, monospace);
