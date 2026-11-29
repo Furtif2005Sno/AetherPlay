@@ -111,6 +111,7 @@ export const app = {
   toggleFullscreen: () => invoke<boolean>("toggle_app_fullscreen"),
   fullscreenState: () => invoke<boolean>("app_fullscreen_state"),
   padsPower: () => invoke<PadPower[]>("pads_power"),
+  systemBattery: () => invoke<{ level: number; charging: boolean } | null>("system_battery"),
   catalog: () => invoke<Emulator[]>("catalog"),
   installable: () => invoke<string[]>("installable"),
   install: (id: string) => invoke<string>("install_emulator", { id }),

@@ -716,7 +716,7 @@ fn display_info(app: AppHandle) -> display::Info {
 #[tauri::command]
 fn set_ui_scale(app: AppHandle, scale: f64) -> Result<(), String> {
     let mut cfg = config::load(&app);
-    cfg.ui_scale = if scale > 0.0 { scale.clamp(0.75, 2.5) } else { 0.0 };
+    cfg.ui_scale = if scale > 0.0 { scale.clamp(0.75, display::MAX_SCALE) } else { 0.0 };
     config::save(&app, &cfg)?;
     display::apply(&app);
     Ok(())
@@ -728,6 +728,12 @@ fn set_lite_effects(app: AppHandle, lite: Option<bool>) -> Result<(), String> {
     let mut cfg = config::load(&app);
     cfg.lite_effects = lite;
     config::save(&app, &cfg)
+}
+
+/// This machine's battery (handheld, laptop), if any.
+#[tauri::command]
+fn system_battery() -> Option<display::Battery> {
+    display::battery()
 }
 
 /// Battery of the controllers AetherPlay reads, when they report it.
@@ -1077,6 +1083,7 @@ pub fn run() {
             set_lite_effects,
             app_fullscreen_state,
             pads_power,
+            system_battery,
             set_server,
             catalog,
             set_emulator_path,

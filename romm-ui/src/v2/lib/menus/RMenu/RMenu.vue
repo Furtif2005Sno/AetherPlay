@@ -269,6 +269,10 @@ const activatorProps = computed(() => {
   };
   if (props.openOnHover) {
     out.onMouseenter = () => {
+      // AetherPlay: only a real mouse opens it. With a controller the
+      // cursor stays parked on screen and rows scrolling under it opened
+      // menus by themselves (the cards' versions badge on the Home rows).
+      if (document.documentElement.dataset.input && document.documentElement.dataset.input !== "mouse") return;
       cancelHoverClose();
       open();
     };

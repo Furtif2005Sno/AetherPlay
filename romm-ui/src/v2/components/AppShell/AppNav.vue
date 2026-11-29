@@ -78,7 +78,7 @@ const scrolled = computed(
       </div>
 
       <div class="r-v2-nav__right">
-        <ConsoleStatus v-if="!smAndDown" />
+        <ConsoleStatus />
         <ScanningIndicator />
         <ConvertingIndicator />
         <NowPlayingPill v-if="smAndDown" />

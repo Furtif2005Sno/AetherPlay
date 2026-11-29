@@ -94,8 +94,10 @@ pub fn auto_scale(app: &AppHandle) -> f64 {
 
 pub fn scale(app: &AppHandle) -> f64 {
     let chosen = config::load(app).ui_scale;
-    if chosen > 0.0 { chosen.clamp(0.75, 2.5) } else { auto_scale(app) }
+    if chosen > 0.0 { chosen.clamp(0.75, MAX_SCALE) } else { auto_scale(app) }
 }
+
+pub const MAX_SCALE: f64 = 4.0;
 
 /// Lighter effects (no blurs): the setting, else on by default on Linux.
 pub fn lite(app: &AppHandle) -> bool {
@@ -106,6 +108,49 @@ pub fn apply(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_zoom(scale(app));
     }
+}
+
+/// This machine's battery (handheld, laptop), when it has one.
+#[derive(Serialize)]
+pub struct Battery {
+    /// 0-100.
+    pub level: u8,
+    pub charging: bool,
+}
+
+#[cfg(target_os = "linux")]
+pub fn battery() -> Option<Battery> {
+    let dir = std::fs::read_dir("/sys/class/power_supply").ok()?;
+    for entry in dir.flatten() {
+        let p = entry.path();
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).unwrap_or_default().trim().to_string();
+        if read("type") != "Battery" || read("scope") == "Device" {
+            // Controllers and mice also list batteries ("Device" scope).
+            continue;
+        }
+        let Ok(level) = read("capacity").parse::<u8>() else { continue };
+        let status = read("status");
+        return Some(Battery { level: level.min(100), charging: status == "Charging" || status == "Full" });
+    }
+    None
+}
+
+#[cfg(windows)]
+pub fn battery() -> Option<Battery> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    // SAFETY: fills a local struct.
+    unsafe { GetSystemPowerStatus(&mut s) }.ok()?;
+    // 128: no battery, 255: unknown.
+    if s.BatteryFlag & 128 != 0 || s.BatteryFlag == 255 || s.BatteryLifePercent > 100 {
+        return None;
+    }
+    Some(Battery { level: s.BatteryLifePercent, charging: s.ACLineStatus == 1 })
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+pub fn battery() -> Option<Battery> {
+    None
 }
 
 #[derive(Serialize)]

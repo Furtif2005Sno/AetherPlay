@@ -9,6 +9,7 @@
 // dispatched by `useGamepad` have somewhere to go.
 import { RChip, RDivider, RIcon, RSkeletonBlock } from "@v2/lib";
 import { storeToRefs } from "pinia";
+import { useMutationObserver } from "@vueuse/core";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
@@ -142,6 +143,20 @@ watch(
 
 const gridRoot = ref<HTMLElement | null>(null);
 useGridNav(gridRoot);
+
+// AetherPlay: with lighter effects (Linux webview, slow with hundreds of
+// tiles), the collection rows show their first ones only; the Collections
+// tab lists them all. Hundreds of 4-cover tiles in one row made Home crawl.
+const HOME_ROW_CAP = 24;
+const lite = ref(document.documentElement.classList.contains("aep-lite"));
+useMutationObserver(
+  document.documentElement,
+  () => (lite.value = document.documentElement.classList.contains("aep-lite")),
+  { attributes: true, attributeFilter: ["class"] },
+);
+function capped<T>(list: readonly T[]): readonly T[] {
+  return lite.value ? list.slice(0, HOME_ROW_CAP) : list;
+}
 
 // Flips once every initial request has settled: before a fetch starts, an
 // empty store can't tell an empty library from one that hasn't loaded yet.
@@ -559,7 +574,7 @@ function collectionCovers(c: {
           <RIcon icon="mdi-bookmark-outline" size="20" />
         </template>
         <CollectionTile
-          v-for="(c, i) in allCollections"
+          v-for="(c, i) in capped(allCollections)"
           :id="c.id"
           :key="`coll-${c.id}`"
           class="r-v2-card-fade"
@@ -587,7 +602,7 @@ function collectionCovers(c: {
           <RIcon icon="mdi-flash" size="20" />
         </template>
         <CollectionTile
-          v-for="(c, i) in smartCollections"
+          v-for="(c, i) in capped(smartCollections)"
           :id="c.id"
           :key="`smart-${c.id}`"
           class="r-v2-card-fade"
@@ -616,7 +631,7 @@ function collectionCovers(c: {
           <RIcon icon="mdi-bookmark-box" size="20" />
         </template>
         <CollectionTile
-          v-for="(c, i) in virtualCollections"
+          v-for="(c, i) in capped(virtualCollections)"
           :id="c.id"
           :key="`virtual-${c.id}`"
           class="r-v2-card-fade"

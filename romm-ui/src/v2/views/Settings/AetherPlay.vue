@@ -34,7 +34,7 @@ const phone = ref<PhoneStatus | null>(null);
 const display = ref<DisplayInfo | null>(null);
 const scaleItems = [
   { title: "Auto", value: 0 },
-  ...[0.75, 1, 1.25, 1.5, 1.75, 2].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
+  ...[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
 ];
 async function loadDisplay() {
   try {

@@ -9,6 +9,8 @@ import { app, isAetherPlay, type PadPower } from "@/v2/aetherplay/api";
 const now = ref(new Date());
 const online = ref(true);
 const pads = ref<PadPower[]>([]);
+/** This machine's battery (handheld, laptop). */
+const system = ref<{ level: number; charging: boolean } | null>(null);
 const padCount = ref(0);
 const fullscreen = ref(false);
 let clock: number | undefined;
@@ -29,13 +31,14 @@ const battery = computed(() => {
 // Built icon names, listed so the build keeps them (scripts/trimMdiIcons.ts):
 // mdi-battery-10 mdi-battery-20 mdi-battery-30 mdi-battery-40 mdi-battery-50
 // mdi-battery-60 mdi-battery-70 mdi-battery-80 mdi-battery-90
-const batteryIcon = computed(() => {
-  const b = battery.value;
-  if (!b || b.level === null) return "";
-  if (b.charging) return "mdi-battery-charging";
-  const step = Math.max(1, Math.min(10, Math.round(b.level / 10))) * 10;
+function iconFor(level: number | null, charging: boolean): string {
+  if (level === null) return "";
+  if (charging) return "mdi-battery-charging";
+  const step = Math.max(1, Math.min(10, Math.round(level / 10))) * 10;
   return step === 100 ? "mdi-battery" : `mdi-battery-${step}`;
-});
+}
+const batteryIcon = computed(() => iconFor(battery.value?.level ?? null, !!battery.value?.charging));
+const systemIcon = computed(() => (system.value ? iconFor(system.value.level, system.value.charging) : ""));
 const padsLabel = computed(() => {
   if (!padCount.value) return "Aucune manette";
   const lines = pads.value.map(
@@ -64,6 +67,7 @@ async function refresh() {
     } catch {
       pads.value = [];
     }
+    system.value = await app.systemBattery().catch(() => null);
   }
   countPads();
 }
@@ -113,6 +117,18 @@ onUnmounted(() => {
       <template #activator="{ props: tip }">
         <span v-bind="tip" class="aep-status__item" :class="{ 'aep-status__item--off': !online }">
           <RIcon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" size="16" />
+        </span>
+      </template>
+    </RTooltip>
+    <RTooltip
+      v-if="system"
+      :text="`Batterie : ${system.level} %${system.charging ? ' (en charge)' : ''}`"
+      location="bottom"
+    >
+      <template #activator="{ props: tip }">
+        <span v-bind="tip" class="aep-status__item aep-status__battery" :class="{ 'aep-status__low': system.level <= 20 && !system.charging }">
+          <RIcon :icon="systemIcon" size="17" />
+          <span class="aep-status__count">{{ system.level }} %</span>
         </span>
       </template>
     </RTooltip>
@@ -203,7 +219,7 @@ onUnmounted(() => {
 }
 /* Narrow windows: the clock alone. */
 html[data-bp~="sm-and-down"] .aep-status__date,
-html[data-bp~="sm-and-down"] .aep-status__item {
+html[data-bp~="sm-and-down"] .aep-status__item:not(.aep-status__battery) {
   display: none;
 }
 </style>
