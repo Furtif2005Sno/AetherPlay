@@ -31,6 +31,15 @@ pub struct Rom {
     /// RomM 5 names it `has_multiple_files`; older versions `multi`.
     #[serde(default, alias = "has_multiple_files")]
     pub multi: bool,
+    /// Other ROMs RomM groups with this one (same game: other versions,
+    /// and for Switch dumps often the update and DLC files).
+    #[serde(default)]
+    pub sibling_roms: Vec<Sibling>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Sibling {
+    pub id: u64,
 }
 
 #[derive(Deserialize, Clone)]

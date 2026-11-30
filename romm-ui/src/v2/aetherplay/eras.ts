@@ -63,6 +63,9 @@ export function stepLabel(state: LaunchState | null): string {
     case "emulator":
       return "Préparation de l'émulateur";
     default:
+      if (state.file && state.fileCount) {
+        return `Mise à jour / DLC ${state.fileIndex ?? 1}/${state.fileCount}`;
+      }
       return state.progress != null ? "Téléchargement de la ROM" : "Préparation…";
   }
 }

@@ -329,6 +329,11 @@ pub fn split_args(s: &str) -> Vec<String> {
     out
 }
 
+/// The file to run for an emulator path (the binary inside a macOS `.app`).
+pub fn executable_path(path: &str) -> Result<PathBuf, String> {
+    executable(path)
+}
+
 /// On macOS users pick the `.app` bundle; run the binary inside it.
 fn executable(path: &str) -> Result<PathBuf, String> {
     let p = Path::new(path);

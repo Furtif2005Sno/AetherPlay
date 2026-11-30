@@ -101,6 +101,15 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - Pendant la préparation (ROM, sauvegarde, core), une barre au style de l'époque de la console remplace le bouton Jouer : pixels Game Boy (8 bits), rayures SNES (16 bits), blocs façon XP (32/64 bits), vert brillant façon Windows 7 (années 2000), barre fine (récentes). Option « Barres de chargement rétro » dans Paramètres > AetherPlay > Affichage.
 - En naviguant ailleurs, la progression reste visible en haut à droite : clic pour revenir au jeu, croix pour annuler.
 
+## Mises à jour et DLC
+
+Quand RomM range les mises à jour et DLC d'un jeu comme des ROMs séparées du même jeu (versions liées), AetherPlay les télécharge avec le jeu :
+- Switch et Switch 2 (Eden, Eglantine) : chargées avec le jeu (contenu externe), sans installation ;
+- 3DS (Azahar) : fichiers `.cia` installés une fois (`azahar -i`) ;
+- Wii U (Cemu) : titres décompressés (`code/content/meta`) copiés dans `mlc01` ; les paquets chiffrés (`.app/.tmd`) restent à installer depuis Cemu.
+
+Une ROM est reconnue comme mise à jour ou DLC par son nom (`[UPD]`, `[DLC]`, `v131072`, `(V1.4.0)`…, `V1.0.0` = jeu de base), ou si elle est plus petite que le jeu.
+
 ## Réglages par jeu
 
 - Sur la page d'un jeu, « Émulateur pour ce jeu » : émulateur, plein écran et options de lancement propres à ce jeu (vide = ceux de la console).

@@ -19,7 +19,7 @@ const LARGEST_WINS: &[&str] = &["xci", "nsp", "xcz", "nsz"];
 /// DLC. Dump names carry the title id (`[0100ABCD12340000]`: base ids end in
 /// 000, updates in 800, DLC in their index) and often a tag
 /// (`[UPD]`, `[DLC]`, `[v131072]` for an update version).
-fn switch_role(p: &Path) -> u8 {
+pub fn switch_role(p: &Path) -> u8 {
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ids: Vec<&str> = name
         .split(|c: char| !c.is_ascii_hexdigit())
@@ -29,11 +29,25 @@ fn switch_role(p: &Path) -> u8 {
         return if id.ends_with("000") { 0 } else { 2 };
     }
     let words: Vec<&str> = name.split(|c: char| !c.is_ascii_alphanumeric()).collect();
-    let update_version = words.iter().any(|w| w.strip_prefix('v').is_some_and(|v| !v.is_empty() && v != "0" && v.chars().all(|c| c.is_ascii_digit())));
-    if update_version || words.iter().any(|w| matches!(*w, "upd" | "update" | "dlc" | "patch" | "addon")) {
+    if words.iter().any(|w| matches!(*w, "upd" | "update" | "dlc" | "patch" | "addon")) {
         return 2;
     }
-    if words.iter().any(|w| matches!(*w, "base" | "v0")) { 0 } else { 1 }
+    // Version tags: `v0` / `v1.0.0` is the base game, `v131072` / `v1.4.0` an update.
+    let version = name
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .filter_map(|w| w.strip_prefix('v'))
+        .map(|v| v.trim_end_matches('.'))
+        .find(|v| !v.is_empty() && v.split('.').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())));
+    if let Some(v) = version {
+        let parts: Vec<u64> = v.split('.').filter_map(|n| n.parse().ok()).collect();
+        let base = match parts.as_slice() {
+            [n] => *n == 0,
+            [major, rest @ ..] => *major <= 1 && rest.iter().all(|n| *n == 0),
+            [] => false,
+        };
+        return if base { 0 } else { 2 };
+    }
+    if words.contains(&"base") { 0 } else { 1 }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -153,5 +167,18 @@ mod tests {
         assert_eq!(launch_target(&d, "x").unwrap(), d.join("Game.nsp"));
         let d = tree("ps3", &[("G/PS3_GAME/USRDIR/EBOOT.BIN", 5), ("G/PS3_DISC.SFB", 1)]);
         assert_eq!(launch_target(&d, "x").unwrap(), d.join("G/PS3_GAME/USRDIR/EBOOT.BIN"));
+    }
+
+    #[test]
+    fn switch_roles_from_names() {
+        let r = |n: &str| switch_role(Path::new(n));
+        assert_eq!(r("Lego Horizon Adventures (V1.0.0).nsp"), 0);
+        assert_eq!(r("Lego Horizon Adventures (V1.4.0).nsp"), 2);
+        assert_eq!(r("Game [0100ABCD12340000][v0].nsp"), 0);
+        assert_eq!(r("Game [0100ABCD12340800][v131072].nsp"), 2);
+        assert_eq!(r("Game [v131072].nsp"), 2);
+        assert_eq!(r("Game [DLC] Pack.nsp"), 2);
+        assert_eq!(r("Game (Base).nsp"), 0);
+        assert_eq!(r("Game - Extra Pack.nsp"), 1);
     }
 }

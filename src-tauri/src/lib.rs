@@ -6,6 +6,7 @@ mod config;
 mod controller;
 mod dualscreen;
 mod emulators;
+mod extras;
 mod gamepad;
 mod import;
 mod install;
@@ -421,6 +422,112 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             Ok(true) => shell::log(&app, &format!("{} : région Europe, langue française", emu.name)),
             Ok(false) => {}
             Err(e) => shell::log(&app, &format!("{} : région/langue non écrites ({e})", emu.name)),
+        }
+    }
+    // Updates and DLC that RomM lists as separate ROMs of the same game
+    // ("siblings"): fetched next to it and handed to the emulator (Switch /
+    // Switch 2 external content, 3DS CIA install, Wii U titles in Cemu's mlc).
+    if !rom.sibling_roms.is_empty()
+        && let Some(mode) = extras::mode(&emu.id, !emu.config_ini.is_empty())
+    {
+        let extras_dir = dest.with_file_name(format!("{}.extras", rom.fs_name));
+        let mut wanted = Vec::new();
+        for sib in &rom.sibling_roms {
+            match client.rom(sib.id).await {
+                Ok(s) => {
+                    let role = roms::switch_role(std::path::Path::new(&s.fs_name));
+                    // Updates/DLC by name; unnamed ones when smaller than the game.
+                    let small = s.fs_size_bytes > 0 && s.fs_size_bytes < rom.fs_size_bytes;
+                    if role == 2 || (role == 1 && small) {
+                        wanted.push(s);
+                    }
+                }
+                Err(e) => shell::log(&app, &format!("launch rom={rom_id}: rom liée {} illisible ({e})", sib.id)),
+            }
+        }
+        let count = wanted.len();
+        let mut loaded = Vec::new();
+        for (i, s) in wanted.iter().enumerate() {
+            // A folder ROM arrives as a zip, extracted into its own folder.
+            let file = extras_dir.join(&s.fs_name);
+            let ready = if s.multi {
+                file.join(roms::MARKER).exists()
+            } else {
+                std::fs::metadata(&file).is_ok_and(|m| s.fs_size_bytes == 0 || m.len() == s.fs_size_bytes)
+            };
+            if !ready {
+                let download_to =
+                    if s.multi { extras_dir.join(format!("{}.download.zip", s.fs_name)) } else { file.clone() };
+                let mut last = 0u64;
+                client
+                    .download(s, &download_to, |done, total| {
+                        if done - last >= 1 << 20 || done == total {
+                            last = done;
+                            let progress = if total > 0 { done as f64 / total as f64 } else { 0.0 };
+                            launch_state(&app, rom_id, json!({ "status": "downloading", "stage": "rom",
+                                "progress": progress, "received": done, "total": total,
+                                "file": s.fs_name, "fileIndex": i + 1, "fileCount": count }));
+                        }
+                    }, || cancelled(rom_id))
+                    .await
+                    .map_err(|e| fail("download-failed", format!("Mise à jour/DLC {} : {e}", s.fs_name)))?;
+                if s.multi {
+                    let (zip, dir) = (download_to.clone(), file.clone());
+                    let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&zip, &dir)).await;
+                    let _ = std::fs::remove_file(&download_to);
+                    if let Err(e) = res.map_err(|e| e.to_string()).and_then(|r| r) {
+                        shell::log(&app, &format!("launch rom={rom_id}: extraction de {} : {e}", s.fs_name));
+                        continue;
+                    }
+                }
+            }
+            if cancelled(rom_id) {
+                return Err(fail("download-failed", "Lancement annulé".into()));
+            }
+            let outcome = match mode {
+                extras::Mode::ExternalContent => Ok(()),
+                _ if extras::installed(&extras_dir, &s.fs_name, s.fs_size_bytes) => Ok(()),
+                extras::Mode::InstallCia => {
+                    if file.extension().is_some_and(|e| e.eq_ignore_ascii_case("cia")) {
+                        let (exe_s, f) = (exe.to_string(), file.clone());
+                        tauri::async_runtime::spawn_blocking(move || extras::install_cia(&exe_s, &f))
+                            .await
+                            .map_err(|e| e.to_string())
+                            .and_then(|r| r)
+                    } else {
+                        Err("pas un fichier .cia".into())
+                    }
+                }
+                extras::Mode::CemuMlc => {
+                    let mlc = emu
+                        .save_dirs(exe, None, &vars, &cfg.save_dirs)
+                        .first()
+                        .and_then(|d| d.parent().and_then(std::path::Path::parent).map(PathBuf::from));
+                    match mlc {
+                        Some(mlc) => extras::install_cemu(&file, &mlc).map(|_| ()),
+                        None => Err("dossier mlc01 de Cemu introuvable".into()),
+                    }
+                }
+            };
+            match outcome {
+                Ok(()) => {
+                    if mode != extras::Mode::ExternalContent {
+                        extras::mark_installed(&extras_dir, &s.fs_name, s.fs_size_bytes);
+                    }
+                    loaded.push(s.fs_name.as_str());
+                }
+                Err(e) => shell::log(&app, &format!("launch rom={rom_id}: {} non installé ({e})", s.fs_name)),
+            }
+        }
+        if mode == extras::Mode::ExternalContent
+            && !loaded.is_empty()
+            && let Some(ini) = emu.config_ini(exe, &vars)
+        {
+            emulators::register_external_content(&ini, &extras_dir)
+                .map_err(|e| fail("launch-failed", format!("Configuration des mises à jour/DLC : {e}")))?;
+        }
+        if !loaded.is_empty() {
+            shell::log(&app, &format!("launch rom={rom_id}: mises à jour/DLC : {}", loaded.join(", ")));
         }
     }
     // RetroTogether: virtual controllers recreated in player order (J1 = port 1).
