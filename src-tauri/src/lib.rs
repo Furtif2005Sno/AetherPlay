@@ -251,6 +251,28 @@ fn path_vars(app: &AppHandle) -> Result<emulators::PathVars, String> {
     })
 }
 
+/// Debug builds only: `AETHERPLAY_SIM_LAUNCH=<rom id>` plays a fake launch
+/// (download, save, core, then a cancel) to check the progress display.
+#[cfg(debug_assertions)]
+fn sim_launch(app: AppHandle) {
+    let Some(id) = std::env::var("AETHERPLAY_SIM_LAUNCH").ok().and_then(|v| v.parse::<u64>().ok()) else { return };
+    tauri::async_runtime::spawn(async move {
+        let wait = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+        wait(12000).await;
+        let total = 260_000_000u64;
+        for i in 0..=50u64 {
+            launch_state(&app, id, json!({ "status": "downloading", "stage": "rom", "progress": i as f64 / 50.0,
+                "received": total * i / 50, "total": total }));
+            wait(700).await;
+        }
+        launch_state(&app, id, json!({ "status": "downloading", "stage": "save" }));
+        wait(4000).await;
+        launch_state(&app, id, json!({ "status": "downloading", "stage": "core", "core": "gambatte" }));
+        wait(4000).await;
+        launch_state(&app, id, json!({ "status": "failed", "error": { "code": "download-failed", "message": "simulation" } }));
+    });
+}
+
 /// Emits a `LaunchState` (RomM desktop bridge contract) for `rom_id`.
 /// Set from a launch until its game ends.
 static LAUNCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1146,6 +1168,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { responder.respond(shell::handle(&app, req).await) });
         })
         .setup(|app| {
+            #[cfg(debug_assertions)]
+            sim_launch(app.handle().clone());
             install_crash_log(app.handle());
             shell::create_main_window(app.handle())?;
             display::apply(app.handle());

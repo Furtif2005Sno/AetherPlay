@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LaunchBar from "@/v2/aetherplay/LaunchBar.vue";
+import { retroBars } from "@/v2/aetherplay/eras";
 // EmulatorJS: v2 shell around the v1 <Player> component. The emulator
 // integration (EJS_* globals, loader fallback, save/state sync, firmware
 // resolution) is ported verbatim from `src/views/Player/EmulatorJS/Base.vue`
@@ -301,6 +303,8 @@ const { canPlayEJS, canPlayNative } = useCanPlay(() => heroRom.value);
 const nativeOnly = computed(() => canPlayNative.value && !canPlayEJS.value);
 
 const nativeLaunching = computed(() => nativeStore.isLaunching(romId));
+const retro = ref(retroBars());
+useEventListener(window, "aep-retro-bars", () => (retro.value = retroBars()));
 
 // The shell qualifies the emulator with the core it would load, or with a hint
 // that it has yet to be installed ("RetroArch (snes9x)", "PCSX2 (to install)").
@@ -793,8 +797,13 @@ const saveSlot = computed(() => chosenSlot(slotChoice.value, customSlot.value));
         <!-- Someone who has an emulator installed on this machine came to the
              page for it, so it leads and keeps the play glyph; the in-browser
              route follows, marked for the browser. -->
+        <!-- AetherPlay: while it prepares, a bar in the console's era style
+             instead of the greyed button (option "Barres de chargement rétro"). -->
+        <div v-if="canPlayNative && nativeLaunching && retro" class="aep-ejs-launchbar">
+          <LaunchBar :rom-id="romId" :platform="rom?.platform_slug ?? ''" />
+        </div>
         <RBtn
-          v-if="canPlayNative"
+          v-else-if="canPlayNative"
           size="x-large"
           variant="flat"
           color="primary"
@@ -1112,6 +1121,13 @@ const saveSlot = computed(() => chosenSlot(slotChoice.value, customSlot.value));
 </template>
 
 <style scoped>
+.aep-ejs-launchbar {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--r-color-surface, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--r-color-border, rgba(255, 255, 255, 0.1));
+}
 .r-v2-ejs {
   position: relative;
   min-height: calc(100vh - var(--r-nav-h));

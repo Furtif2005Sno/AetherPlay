@@ -96,6 +96,11 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - La sauvegarde de l'invité n'est pas envoyée (elle contient la partie de l'hôte).
 - Pas disponible pour les émulateurs sans netplay (Switch, PS2…).
 
+## Lancement d'un jeu
+
+- Pendant la préparation (ROM, sauvegarde, core), une barre au style de l'époque de la console remplace le bouton Jouer : pixels Game Boy (8 bits), rayures SNES (16 bits), blocs façon XP (32/64 bits), vert brillant façon Windows 7 (années 2000), barre fine (récentes). Option « Barres de chargement rétro » dans Paramètres > AetherPlay > Affichage.
+- En naviguant ailleurs, la progression reste visible en haut à droite : clic pour revenir au jeu, croix pour annuler.
+
 ## Réglages par jeu
 
 - Sur la page d'un jeu, « Émulateur pour ce jeu » : émulateur, plein écran et options de lancement propres à ce jeu (vide = ceux de la console).

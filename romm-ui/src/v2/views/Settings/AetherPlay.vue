@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { retroBars, setRetroBars } from "@/v2/aetherplay/eras";
 // AetherPlay: the desktop app's own settings (emulators, launch options,
 // controller, local storage), built from RomM's settings components.
 import { RBtn, RSelect } from "@v2/lib";
@@ -32,6 +33,7 @@ const phone = ref<PhoneStatus | null>(null);
 
 // Interface size and lighter effects (display.rs).
 const display = ref<DisplayInfo | null>(null);
+const retro = ref(retroBars());
 const scaleItems = [
   { title: "Auto", value: 0 },
   ...[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
@@ -350,6 +352,14 @@ onUnmounted(() => {
           title="Effets visuels allégés"
           description="Sans flous ni fond animé : l'interface reste fluide sur les machines modestes. Activé par défaut sous Linux (SteamOS, consoles portables)."
           @update:model-value="(v: boolean) => setLite(v)"
+        />
+      </div>
+      <div class="aep-toggles">
+        <SettingsToggleRow
+          :model-value="retro"
+          title="Barres de chargement rétro"
+          description="Pendant la préparation d'un jeu, une barre au style de l'époque de sa console (Game Boy, SNES, XP, Windows 7…). Désactivé : bouton Jouer avec sa progression, comme avant."
+          @update:model-value="(v: boolean) => { retro = v; setRetroBars(v); }"
         />
       </div>
     </SettingsSection>

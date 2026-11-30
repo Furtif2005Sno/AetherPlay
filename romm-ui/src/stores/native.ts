@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import romApi from "@/services/api/rom";
 import {
   canLaunchFullscreen,
@@ -83,6 +83,10 @@ export const useNativeStore = defineStore("native", () => {
   /** Display names, so launch feedback can name a game the shell identifies
    *  only by id. */
   const names = ref<Record<number, string>>({});
+  /** AetherPlay: platform slug and cover of each launched ROM, for the
+   *  progress tracker shown while browsing elsewhere. */
+  const platforms = ref<Record<number, string>>({});
+  const covers = ref<Record<number, string>>({});
   /** Held from the click until `launch()` settles, so a button reads as busy
    *  before the shell has said anything about the launch. */
   const starting = ref(new Set<number>());
@@ -139,6 +143,23 @@ export const useNativeStore = defineStore("native", () => {
       starting.value.has(romId) ||
       launches.value[romId]?.status === "downloading"
     );
+  }
+
+  /** AetherPlay: ROMs whose launch is still on its way to the emulator. */
+  const active = computed(() => {
+    const ids = new Set<number>(starting.value);
+    for (const [id, st] of Object.entries(launches.value)) {
+      if (st.status === "downloading") ids.add(Number(id));
+    }
+    return [...ids];
+  });
+
+  function platformFor(romId: number): string {
+    return platforms.value[romId] ?? "";
+  }
+
+  function coverFor(romId: number): string {
+    return covers.value[romId] ?? "";
   }
 
   function nameFor(romId: number): string {
@@ -285,6 +306,8 @@ export const useNativeStore = defineStore("native", () => {
       ...names.value,
       [rom.id]: rom.name ?? rom.fs_name_no_ext,
     };
+    platforms.value = { ...platforms.value, [rom.id]: rom.platform_slug };
+    covers.value = { ...covers.value, [rom.id]: rom.path_cover_small ?? rom.path_cover_large ?? "" };
     // A gallery list is fetched without file entries, so a card's rom has none
     // and both helpers below would answer from the rom's own name. Fetched
     // rather than guessed.
@@ -366,6 +389,9 @@ export const useNativeStore = defineStore("native", () => {
     syncFor,
     isLaunching,
     nameFor,
+    active,
+    platformFor,
+    coverFor,
     consumeCancelled,
     install,
     probe,

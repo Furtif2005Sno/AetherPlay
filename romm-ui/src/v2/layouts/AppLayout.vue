@@ -19,6 +19,7 @@ import storePlatforms from "@/stores/platforms";
 import storePlaying from "@/stores/playing";
 import { useStreamingStore } from "@/stores/streaming";
 import ConsoleHints from "@/v2/aetherplay/ConsoleHints.vue";
+import LaunchTracker from "@/v2/aetherplay/LaunchTracker.vue";
 import { installFocusGuard } from "@/v2/aetherplay/focusGuard";
 import PadKeyboard from "@/v2/aetherplay/PadKeyboard.vue";
 import RemotePlayInvites from "@/v2/aetherplay/RemotePlayInvites.vue";
@@ -243,6 +244,7 @@ onBeforeUnmount(() => {
     <GlobalDialogs />
     <RemotePlayInvites />
     <ConsoleHints />
+    <LaunchTracker />
     <PadKeyboard />
     <SoundtrackMiniPlayer />
     <DebugOverlay v-if="debugEnabled" />
