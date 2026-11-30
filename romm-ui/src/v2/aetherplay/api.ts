@@ -44,6 +44,7 @@ export interface AppSettings {
   web_pad: boolean;
   app_fullscreen: boolean;
   emu_europe_fr: boolean;
+  prefer_flatpak: boolean;
 }
 
 /** A game's own emulator settings (null / empty = the console's). */
@@ -135,7 +136,7 @@ export const app = {
     invoke<void>("set_platform_emulator", { platform, id }),
   setSaveDir: (id: string, path: string | null) => invoke<void>("set_save_dir", { id, path }),
   saveDirs: () => invoke<Record<string, string[]>>("save_dirs"),
-  setOption: (name: "fullscreen" | "quit_combo" | "web_pad" | "app_fullscreen" | "emu_europe_fr", value: boolean) => invoke<void>("set_option", { name, value }),
+  setOption: (name: "fullscreen" | "quit_combo" | "web_pad" | "app_fullscreen" | "emu_europe_fr" | "prefer_flatpak", value: boolean) => invoke<void>("set_option", { name, value }),
   pickPath: (directory: boolean, title: string) => invoke<string | null>("pick_path", { directory, title }),
   cacheList: () => invoke<CacheEntry[]>("cache_list"),
   cacheDelete: (path: string) => invoke<void>("cache_delete", { path }),

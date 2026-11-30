@@ -130,8 +130,19 @@ fn dolphin_devices(pads: &[Pad]) -> Vec<String> {
 /// GameCube ports 1-4 (`Config/GCPadNew.ini`) and their plugged controller
 /// type (`Config/Dolphin.ini`, `SIDevice<n> = 6`: standard controller).
 pub fn dolphin(save_dir: &Path, pads: &[Pad]) -> Result<Vec<String>, String> {
-    // Saves live in <user>/GC, settings in <user>/Config.
-    let config = save_dir.parent().unwrap_or(save_dir).join("Config");
+    // Saves live in <user>/GC, settings in <user>/Config; on Linux (XDG) the
+    // settings are in ~/.config/dolphin-emu instead, without a portable user folder.
+    let user = save_dir.parent().unwrap_or(save_dir);
+    let mut config = user.join("Config");
+    if cfg!(target_os = "linux") && !config.is_dir() {
+        // Flatpak: ~/.var/app/<id>/data/dolphin-emu -> ~/.var/app/<id>/config/dolphin-emu.
+        let sandbox = user.parent().filter(|d| d.file_name().is_some_and(|n| n == "data")).and_then(Path::parent);
+        if let Some(app) = sandbox {
+            config = app.join("config").join("dolphin-emu");
+        } else if let Some(home) = std::env::var_os("HOME") {
+            config = std::path::PathBuf::from(home).join(".config/dolphin-emu");
+        }
+    }
     let pad_ini = config.join("GCPadNew.ini");
     let mut lines = read_lines(&pad_ini).unwrap_or_default();
     let devices = dolphin_devices(pads);

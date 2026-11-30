@@ -47,6 +47,7 @@ struct Settings {
     web_pad: bool,
     app_fullscreen: bool,
     emu_europe_fr: bool,
+    prefer_flatpak: bool,
 }
 
 #[tauri::command]
@@ -64,6 +65,7 @@ fn get_settings(app: AppHandle) -> Settings {
         web_pad: cfg.web_pad,
         app_fullscreen: cfg.app_fullscreen,
         emu_europe_fr: cfg.emu_europe_fr,
+        prefer_flatpak: cfg.prefer_flatpak,
     }
 }
 
@@ -222,7 +224,8 @@ struct InstallProgress {
 async fn install_emulator(app: AppHandle, id: String) -> Result<String, String> {
     let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("emulators");
     tokio::fs::create_dir_all(&root).await.map_err(|e| e.to_string())?;
-    let path = install::install(&id, &root, |done, total| {
+    let prefer_flatpak = config::load(&app).prefer_flatpak;
+    let path = install::install(&id, &root, prefer_flatpak, |done, total| {
         let _ = app.emit("install-progress", InstallProgress { id: id.clone(), done, total });
     })
     .await?;
@@ -774,6 +777,7 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
         "quit_combo" => cfg.quit_combo = value,
         "web_pad" => cfg.web_pad = value,
         "emu_europe_fr" => cfg.emu_europe_fr = value,
+        "prefer_flatpak" => cfg.prefer_flatpak = value,
         "app_fullscreen" => {
             cfg.app_fullscreen = value;
             apply_fullscreen(&app, value);

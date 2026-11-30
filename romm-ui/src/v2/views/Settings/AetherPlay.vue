@@ -34,6 +34,11 @@ const phone = ref<PhoneStatus | null>(null);
 // Interface size and lighter effects (display.rs).
 const display = ref<DisplayInfo | null>(null);
 const retro = ref(retroBars());
+/** An emulator's path as shown: Flatpaks by their Flathub id. */
+function pathLabel(path: string | undefined): string {
+  if (!path) return "Non installé";
+  return path.startsWith("flatpak:") ? `Flatpak (${path.slice(8)})` : path;
+}
 const scaleItems = [
   { title: "Auto", value: 0 },
   ...[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
@@ -315,6 +320,13 @@ onUnmounted(() => {
           description="Eden et Eglantine démarrent en région Europe et en français, tant que tu n'as pas choisi autre chose dans l'émulateur."
           @update:model-value="(v: boolean) => run(() => app.setOption('emu_europe_fr', v))"
         />
+        <SettingsToggleRow
+          v-if="phone?.os === 'linux'"
+          :model-value="settings.prefer_flatpak"
+          title="Installer en Flatpak"
+          description="Sous Linux, « Installer » prend la version Flatpak de Flathub quand elle existe (sinon l'AppImage). Dolphin passe toujours par Flathub. Les émulateurs déjà installés en Flatpak sont détectés tout seuls."
+          @update:model-value="(v: boolean) => run(() => app.setOption('prefer_flatpak', v))"
+        />
       </div>
       <p class="aep-muted">Chaque jeu peut avoir ses propres réglages : bouton « Émulateur pour ce jeu » sur sa page.</p>
     </SettingsSection>
@@ -556,7 +568,7 @@ onUnmounted(() => {
             </div>
             <div class="aep-muted">{{ emu.platforms.join(", ") }}</div>
             <div class="aep-muted aep-path">
-              {{ settings.emulator_paths[emu.id] || "Non installé" }}
+              {{ pathLabel(settings.emulator_paths[emu.id]) }}
             </div>
             <div class="aep-muted aep-path">
               Sauvegardes :
@@ -573,7 +585,7 @@ onUnmounted(() => {
             >
               {{
                 typeof installs[emu.id] === "number"
-                  ? `${installs[emu.id]} %`
+                  ? installs[emu.id] ? `${installs[emu.id]} %` : "Installation…"
                   : settings.emulator_paths[emu.id]
                     ? "Réinstaller"
                     : "Installer"

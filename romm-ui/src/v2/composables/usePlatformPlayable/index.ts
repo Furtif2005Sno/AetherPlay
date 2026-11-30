@@ -40,10 +40,12 @@ import { useCan } from "@/v2/composables/useCan";
 export type PlatformEmulator =
   "emulatorjs" | "ruffle" | "jsdos" | "pico8" | "easyrpg" | "dosbox" | null;
 
-export type PlatformPlayMode = "browser" | "stream" | "both" | null;
+// AetherPlay: "native" = an emulator installed on this machine runs it.
+export type PlatformPlayMode = "browser" | "stream" | "both" | "native" | null;
 
-function resolveMode(playable: boolean, streamable: boolean): PlatformPlayMode {
+function resolveMode(playable: boolean, streamable: boolean, native = false): PlatformPlayMode {
   if (playable && streamable) return "both";
+  if (native) return "native";
   if (playable) return "browser";
   if (streamable) return "stream";
   return null;
@@ -100,8 +102,12 @@ export function usePlatformPlayable(getSlug: () => string | null | undefined): {
     streamingStore.containerLabelForPlatform(getSlug()),
   );
 
+  // AetherPlay: an emulator installed here makes the platform playable too.
+  const nativeStore = useNativeStore();
+  const native = computed(() => nativeStore.isSupportedPlatform(getSlug()));
+
   const mode = computed<PlatformPlayMode>(() =>
-    resolveMode(playable.value, streamable.value),
+    resolveMode(playable.value, streamable.value, native.value),
   );
 
   return { playable, emulator, streamLabel, mode };
@@ -186,6 +192,8 @@ export function playTooltip(
         default:
           return t("platform.playable-browser-emulatorjs");
       }
+    case "native":
+      return "Jouable avec un émulateur installé sur cet appareil";
     case null:
       return t("platform.playable-none");
   }

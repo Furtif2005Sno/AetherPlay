@@ -38,6 +38,9 @@ struct OsSource {
     /// HTML download page: first link matching `asset`.
     #[serde(default)]
     page: Option<String>,
+    /// Linux: install the Flatpak (catalog `flatpak` id) rather than this source.
+    #[serde(default)]
+    prefer_flatpak: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,7 +64,43 @@ fn err(e: impl std::fmt::Display) -> String {
 
 /// Emulator ids that can be installed automatically on this OS.
 pub fn installable() -> Vec<String> {
-    SOURCES.iter().filter(|(_, s)| s.per_os.contains_key(CURRENT_OS)).map(|(k, _)| k.clone()).collect()
+    let mut ids: Vec<String> =
+        SOURCES.iter().filter(|(_, s)| s.per_os.contains_key(CURRENT_OS)).map(|(k, _)| k.clone()).collect();
+    if cfg!(target_os = "linux") && flatpak_available() {
+        for e in crate::emulators::catalog() {
+            if e.flatpak.is_some() && !ids.contains(&e.id) {
+                ids.push(e.id.clone());
+            }
+        }
+    }
+    ids
+}
+
+/// The `flatpak` command exists (SteamOS and most desktops ship it).
+fn flatpak_available() -> bool {
+    Command::new("flatpak").arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+/// Installs Flathub's `id` for this user (no administrator password), adding
+/// the Flathub remote if needed. Returns the `flatpak:<id>` path.
+async fn install_flatpak(id: &str) -> Result<PathBuf, String> {
+    let run = |args: Vec<String>| async move {
+        let out = tokio::process::Command::new("flatpak").args(&args).output().await.map_err(err)?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    };
+    run(["remote-add", "--user", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"]
+        .map(String::from)
+        .to_vec())
+    .await
+    .map_err(|e| format!("Flathub indisponible : {e}"))?;
+    run(["install", "--user", "-y", "--noninteractive", "flathub", id].map(String::from).to_vec())
+        .await
+        .map_err(|e| format!("Installation Flatpak échouée : {e}"))?;
+    Ok(PathBuf::from(format!("{}{id}", crate::emulators::FLATPAK)))
 }
 
 fn http() -> reqwest::Client {
@@ -224,10 +263,20 @@ fn find_exe(dir: &Path, pattern: &str) -> Option<PathBuf> {
 pub async fn install(
     id: &str,
     root: &Path,
+    prefer_flatpak: bool,
     progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
+    let os_src = SOURCES.get(id).and_then(|s| s.per_os.get(CURRENT_OS));
+    // Linux: Flathub when asked (or for emulators without another source).
+    if cfg!(target_os = "linux")
+        && let Some(app) = crate::emulators::catalog().iter().find(|e| e.id == id).and_then(|e| e.flatpak.clone())
+        && (prefer_flatpak || os_src.is_none_or(|s| s.prefer_flatpak))
+        && flatpak_available()
+    {
+        return install_flatpak(&app).await;
+    }
     let source = SOURCES.get(id).ok_or("Installation automatique indisponible")?;
-    let os_src = source.per_os.get(CURRENT_OS).ok_or("Indisponible sur ce système")?;
+    let os_src = os_src.ok_or("Indisponible sur ce système")?;
     let (url, name) = locate(os_src).await?;
 
     let dir = root.join(id);
@@ -272,6 +321,7 @@ pub async fn install_vigem(dir: &Path) -> Result<(), String> {
         url: None,
         forgejo: None,
         page: None,
+        prefer_flatpak: false,
     };
     let (url, name) = locate(&src).await?;
     tokio::fs::create_dir_all(dir).await.map_err(err)?;
@@ -335,7 +385,7 @@ mod tests {
         let root = std::env::temp_dir().join("romm-install-test");
         let ids = std::env::var("EMUS").unwrap_or_else(|_| "melonds,pcsx2,eglantine".into());
         for id in ids.split(',') {
-            let res = tauri::async_runtime::block_on(super::install(id, &root, |_, _| {}));
+            let res = tauri::async_runtime::block_on(super::install(id, &root, false, |_, _| {}));
             println!("{id}: {res:?}");
             assert!(res.is_ok_and(|p| p.exists()), "{id} failed");
         }

@@ -30,6 +30,48 @@ pub struct Emulator {
     /// Arguments that start the emulator fullscreen.
     #[serde(default)]
     pub fullscreen_args: Vec<String>,
+    /// Flathub application id (Linux): used when installed as a Flatpak.
+    #[serde(default)]
+    pub flatpak: Option<String>,
+}
+
+/// Emulator "path" of a Flatpak: `flatpak:<app id>`, run with `flatpak run`.
+pub const FLATPAK: &str = "flatpak:";
+
+pub fn flatpak_id(path: &str) -> Option<&str> {
+    path.strip_prefix(FLATPAK).filter(|id| !id.is_empty())
+}
+
+/// Whether the Flatpak `id` is installed (system or user), without running flatpak.
+pub fn flatpak_installed(id: &str) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mut roots = vec![PathBuf::from("/var/lib/flatpak/app")];
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join(".local/share/flatpak/app"));
+    }
+    roots.iter().any(|r| r.join(id).join("current").exists())
+}
+
+/// Linux: emulators installed as Flatpaks count as configured (path
+/// `flatpak:<id>`) when the player set no path; a Flatpak since removed is
+/// dropped again. Returns whether `paths` changed.
+pub fn apply_flatpaks(paths: &mut HashMap<String, String>) -> bool {
+    let mut changed = false;
+    for e in catalog() {
+        let Some(id) = &e.flatpak else { continue };
+        let current = paths.get(&e.id).map(String::as_str).unwrap_or("");
+        let installed = flatpak_installed(id);
+        if flatpak_id(current).is_some() && !installed {
+            paths.remove(&e.id);
+            changed = true;
+        } else if current.is_empty() && installed {
+            paths.insert(e.id.clone(), format!("{FLATPAK}{id}"));
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Values substituted into catalog paths.
@@ -42,6 +84,18 @@ pub struct PathVars {
 }
 
 impl PathVars {
+    /// The same folders seen from inside a Flatpak's sandbox: its data and
+    /// config live in `~/.var/app/<id>/data` and `…/config`.
+    pub fn flatpak(&self, id: &str) -> PathVars {
+        let app = self.home.join(".var/app").join(id);
+        PathVars {
+            home: self.home.clone(),
+            documents: self.documents.clone(),
+            appdata: app.join("data"),
+            config: app.join("config"),
+        }
+    }
+
     /// Expands `{exe_dir}`, `{rom_dir}`, `{home}`, `{documents}`, `{appdata}`.
     /// `rom` may be `None` to leave `{rom_dir}` as is (for display).
     pub fn expand(&self, template: &str, exe_path: &str, rom: Option<&Path>) -> PathBuf {
@@ -75,6 +129,8 @@ impl Emulator {
         if let Some(user) = self.portable_root(exe_path) {
             return vec![user.join("nand").join("user").join("save")];
         }
+        let sandbox = flatpak_id(exe_path).map(|id| vars.flatpak(id));
+        let vars = sandbox.as_ref().unwrap_or(vars);
         self.saves.get(CURRENT_OS).into_iter().flatten().map(|t| vars.expand(t, exe_path, rom)).collect()
     }
 
@@ -82,13 +138,15 @@ impl Emulator {
         if let Some(user) = self.portable_root(exe_path) {
             return Some(user.join("config").join("qt-config.ini"));
         }
+        let sandbox = flatpak_id(exe_path).map(|id| vars.flatpak(id));
+        let vars = sandbox.as_ref().unwrap_or(vars);
         self.config_ini.get(CURRENT_OS).map(|t| vars.expand(t, exe_path, None))
     }
 
     /// yuzu-family emulators (Eden, Eglantine) run portable when a `user`
     /// folder sits next to the executable: their data and settings live there.
     fn portable_root(&self, exe_path: &str) -> Option<PathBuf> {
-        if self.config_ini.is_empty() || exe_path.is_empty() {
+        if self.config_ini.is_empty() || exe_path.is_empty() || flatpak_id(exe_path).is_some() {
             return None;
         }
         let user = executable(exe_path).ok()?.parent()?.join("user");
@@ -351,7 +409,8 @@ pub fn command(
     // Options placed before the emulator's own (remote play).
     extra: &[String],
 ) -> Result<tokio::process::Command, String> {
-    let exe = executable(path)?;
+    let flatpak = flatpak_id(path);
+    let exe = if flatpak.is_some() { PathBuf::from("flatpak") } else { executable(path)? };
     let core = match emu.cores.get(platform) {
         Some(c) => {
             let p = core_path(&exe, c);
@@ -369,6 +428,15 @@ pub fn command(
         d.to_string_lossy().into_owned()
     });
     let mut cmd = tokio::process::Command::new(&exe);
+    if let Some(id) = flatpak {
+        // The sandbox may not see AetherPlay's ROM cache: grant that folder.
+        let dir = std::path::Path::new(rom.as_ref()).parent().map(|d| d.to_string_lossy().into_owned());
+        cmd.arg("run");
+        if let Some(dir) = dir {
+            cmd.arg(format!("--filesystem={dir}"));
+        }
+        cmd.arg(id);
+    }
     cmd.args(extra);
     if fullscreen {
         cmd.args(&emu.fullscreen_args);
@@ -376,7 +444,7 @@ pub fn command(
     cmd.args(emu.args.iter().map(|a| {
         a.replace("{rom}", &rom).replace("{core}", &core).replace("{saves}", saves.as_deref().unwrap_or("."))
     }));
-    if let Some(dir) = exe.parent() {
+    if let Some(dir) = exe.parent().filter(|_| flatpak.is_none()) {
         cmd.current_dir(dir);
     }
     // Own process group, so quitting also ends what it spawned (an AppImage
@@ -395,11 +463,21 @@ pub fn command(
 
 /// Starts the emulator without a game (its own settings), detached.
 pub fn open_alone(path: &str) -> Result<(), String> {
-    let exe = executable(path)?;
-    let mut cmd = std::process::Command::new(&exe);
-    if let Some(dir) = exe.parent() {
-        cmd.current_dir(dir);
-    }
+    let mut cmd = match flatpak_id(path) {
+        Some(id) => {
+            let mut c = std::process::Command::new("flatpak");
+            c.args(["run", id]);
+            c
+        }
+        None => {
+            let exe = executable(path)?;
+            let mut c = std::process::Command::new(&exe);
+            if let Some(dir) = exe.parent() {
+                c.current_dir(dir);
+            }
+            c
+        }
+    };
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -518,5 +596,20 @@ mod tests {
     #[test]
     fn split_args_quotes() {
         assert_eq!(super::split_args(r#" -a  "b c" '' d"#), vec!["-a", "b c", "", "d"]);
+    }
+
+    #[test]
+    fn flatpak_paths_follow_the_sandbox() {
+        assert_eq!(super::flatpak_id("flatpak:org.DolphinEmu.dolphin-emu"), Some("org.DolphinEmu.dolphin-emu"));
+        assert_eq!(super::flatpak_id("/usr/bin/dolphin"), None);
+        let vars = super::PathVars {
+            home: "/home/deck".into(),
+            documents: "/home/deck/Documents".into(),
+            appdata: "/home/deck/.local/share".into(),
+            config: "/home/deck/.config".into(),
+        };
+        let fp = vars.flatpak("net.pcsx2.PCSX2");
+        assert_eq!(fp.config, std::path::PathBuf::from("/home/deck/.var/app/net.pcsx2.PCSX2/config"));
+        assert_eq!(fp.appdata, std::path::PathBuf::from("/home/deck/.var/app/net.pcsx2.PCSX2/data"));
     }
 }

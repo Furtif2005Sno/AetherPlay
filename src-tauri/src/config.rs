@@ -55,6 +55,10 @@ pub struct Config {
     /// and French, while their own setting is still the default.
     #[serde(default = "default_true")]
     pub emu_europe_fr: bool,
+    /// Linux: install emulators from Flathub when they have a Flatpak
+    /// (otherwise the AppImage, as before). Dolphin always uses Flathub.
+    #[serde(default)]
+    pub prefer_flatpak: bool,
     /// Per-game emulator settings, by RomM rom id.
     #[serde(default)]
     pub games: HashMap<String, GameSettings>,
@@ -104,6 +108,7 @@ impl Default for Config {
             ui_scale: 0.0,
             lite_effects: None,
             emu_europe_fr: true,
+            prefer_flatpak: false,
             games: HashMap::new(),
         }
     }
@@ -123,11 +128,13 @@ pub fn load(app: &AppHandle) -> Config {
     if let Some(cfg) = CACHE.read().expect("config lock").as_ref() {
         return cfg.clone();
     }
-    let cfg: Config = file(app)
+    let mut cfg: Config = file(app)
         .ok()
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
+    // Linux: emulators installed as Flatpaks are picked up on their own.
+    crate::emulators::apply_flatpaks(&mut cfg.emulator_paths);
     *CACHE.write().expect("config lock") = Some(cfg.clone());
     cfg
 }
