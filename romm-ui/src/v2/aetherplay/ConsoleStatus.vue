@@ -76,6 +76,7 @@ async function refresh() {
 
 async function toggleFullscreen() {
   if (!isAetherPlay()) return;
+  // The state comes back through "aep-fullscreen" (app-fullscreen event).
   fullscreen.value = await app.toggleFullscreen();
 }
 

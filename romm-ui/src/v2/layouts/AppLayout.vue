@@ -123,6 +123,12 @@ watch(
 // and the shell answers this off the filesystem; a no-op outside the shell.
 // No trailing call: a refocus inside the window would queue a second forced
 // probe of every platform.
+// AetherPlay: an emulator installed or chosen in its settings is known at
+// once, without waiting for the window to come back.
+useEventListener(window, "aep-emulators-changed", () => {
+  const slugs = platformsStore.allPlatforms.map((p) => p.slug);
+  if (slugs.length) void nativeStore.probe(slugs, { force: true });
+});
 const NATIVE_REPROBE_THROTTLE_MS = 10_000;
 const reprobeNative = useThrottleFn(
   () => {

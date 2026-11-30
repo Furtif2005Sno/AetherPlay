@@ -262,8 +262,15 @@ fn sim_launch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let wait = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
         wait(12000).await;
+        LAUNCHING.store(true, std::sync::atomic::Ordering::SeqCst);
+        CANCEL.store(0, std::sync::atomic::Ordering::SeqCst);
         let total = 260_000_000u64;
         for i in 0..=50u64 {
+            if cancelled(id) {
+                LAUNCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+                launch_state(&app, id, json!({ "status": "failed", "error": { "code": "download-failed", "message": "annulé" } }));
+                return;
+            }
             launch_state(&app, id, json!({ "status": "downloading", "stage": "rom", "progress": i as f64 / 50.0,
                 "received": total * i / 50, "total": total }));
             wait(700).await;
@@ -272,6 +279,7 @@ fn sim_launch(app: AppHandle) {
         wait(4000).await;
         launch_state(&app, id, json!({ "status": "downloading", "stage": "core", "core": "gambatte" }));
         wait(4000).await;
+        LAUNCHING.store(false, std::sync::atomic::Ordering::SeqCst);
         launch_state(&app, id, json!({ "status": "failed", "error": { "code": "download-failed", "message": "simulation" } }));
     });
 }
@@ -279,6 +287,14 @@ fn sim_launch(app: AppHandle) {
 /// Emits a `LaunchState` (RomM desktop bridge contract) for `rom_id`.
 /// Set from a launch until its game ends.
 static LAUNCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Rom id whose launch the player cancelled (0 = none), checked while the
+/// ROM downloads and between the steps before the emulator starts.
+static CANCEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn cancelled(rom_id: u64) -> bool {
+    CANCEL.load(std::sync::atomic::Ordering::SeqCst) == rom_id
+}
 
 /// Frees `LAUNCHING` when a launch stops before its game runs (error).
 struct LaunchLock(bool);
@@ -320,6 +336,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         return Err(LaunchError { code: "already-running", message: "Un jeu est déjà lancé".into() });
     }
     let mut lock = LaunchLock(true);
+    CANCEL.store(0, std::sync::atomic::Ordering::SeqCst);
     // Remote play asked for this launch (netplay_host / netplay_join).
     let remote = netplay::take();
     let fail = |code: &'static str, message: String| {
@@ -368,7 +385,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                     launch_state(&app, rom_id, json!({ "status": "downloading", "stage": "rom",
                         "progress": progress, "received": done, "total": total }));
                 }
-            })
+            }, || cancelled(rom_id))
             .await
             .map_err(|e| fail("download-failed", e))?;
         if rom.multi {
@@ -538,6 +555,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         }
     }
     if !save_dirs.is_empty() && !keep_local {
+        if cancelled(rom_id) {
+            return Err(fail("download-failed", "Lancement annulé".into()));
+        }
         launch_state(&app, rom_id, json!({ "status": "downloading", "stage": "save" }));
         // A failed restore must not block playing; the page is told.
         let action = match saves::restore(&client, &rom, &emu.id, &save_dirs, single_file_as.as_deref(), &backup, &mut index).await {
@@ -598,6 +618,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         shell::log(&app, &format!("jeu à distance : mot de passe non écrit ({e})"));
     }
     let started = std::time::SystemTime::now();
+    if cancelled(rom_id) {
+        return Err(fail("download-failed", "Lancement annulé".into()));
+    }
     let mut child = emulators::command(
         emu,
         exe,
@@ -733,8 +756,15 @@ async fn native_launch(app: AppHandle, request: Value) -> Result<LaunchResult, L
     launch(app, rom_id, request["fullscreen"].as_bool().unwrap_or(false)).await
 }
 
+/// `rommNative.cancel`: stops a launch still downloading or preparing (it
+/// then fails with "download-failed", which the page reads as the cancel).
 #[tauri::command]
-fn native_cancel(_rom_id: u64) {}
+fn native_cancel(app: AppHandle, rom_id: u64) {
+    if LAUNCHING.load(std::sync::atomic::Ordering::SeqCst) {
+        CANCEL.store(rom_id, std::sync::atomic::Ordering::SeqCst);
+        shell::log(&app, &format!("launch rom={rom_id}: annulation demandée"));
+    }
+}
 
 /// `rommNative.getPlatformSupportAll`: platform slug -> PlatformSupport.
 #[tauri::command]
@@ -788,6 +818,8 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
 }
 
 fn apply_fullscreen(app: &AppHandle, on: bool) {
+    // Every view showing the state (top bar, settings) follows it.
+    let _ = app.emit("app-fullscreen", on);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_fullscreen(on);
         if !on {

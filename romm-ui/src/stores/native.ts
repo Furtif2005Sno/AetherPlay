@@ -207,6 +207,9 @@ export const useNativeStore = defineStore("native", () => {
         // so the launch reports itself, rather than being silenced by a
         // cancellation that did not happen.
         if (state.status !== "downloading") cancelled.value.delete(state.romId);
+        // AetherPlay: progress still in flight after the cancel must not
+        // bring the bar back while the shell stops the transfer.
+        else return;
       }
       launches.value = { ...launches.value, [state.romId]: state };
     });

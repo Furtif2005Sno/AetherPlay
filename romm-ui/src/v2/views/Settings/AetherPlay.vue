@@ -4,6 +4,7 @@ import { retroBars, setRetroBars } from "@/v2/aetherplay/eras";
 // controller, local storage), built from RomM's settings components.
 import { RBtn, RSelect } from "@v2/lib";
 import QRCode from "qrcode";
+import { useEventListener } from "@vueuse/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   app,
@@ -188,13 +189,25 @@ const shared = computed(() => {
 
 async function refresh() {
   switchKeys.value = await app.switchKeysStatus().catch(() => []);
+  const before = emulatorsKey(settings.value);
   [settings.value, saveDirs.value, cache.value, imageCache.value] = await Promise.all([
     app.settings(),
     app.saveDirs(),
     app.cacheList(),
     app.imageCacheSize(),
   ]);
+  // Installed or chosen emulators changed: play badges and buttons re-ask.
+  if (before !== null && before !== emulatorsKey(settings.value)) {
+    window.dispatchEvent(new Event("aep-emulators-changed"));
+  }
 }
+function emulatorsKey(s: AppSettings | null): string | null {
+  return s ? JSON.stringify([s.emulator_paths, s.platform_emulators]) : null;
+}
+// The top bar button and F11 change it too.
+useEventListener(window, "aep-fullscreen", (e: Event) => {
+  if (settings.value) settings.value.app_fullscreen = !!(e as CustomEvent<boolean>).detail;
+});
 
 async function run(action: () => Promise<unknown>) {
   error.value = "";

@@ -224,6 +224,7 @@ impl Client {
         rom: &Rom,
         dest: &Path,
         mut progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
     ) -> Result<(), String> {
         let url = self.url(&["api", "roms", &rom.id.to_string(), "content", &rom.fs_name]);
         let res = self.send(self.get(url)).await?;
@@ -236,6 +237,11 @@ impl Client {
         let mut stream = res.bytes_stream();
         let mut done = 0u64;
         while let Some(chunk) = stream.next().await {
+            if cancelled() {
+                drop(file);
+                let _ = tokio::fs::remove_file(&tmp).await;
+                return Err("Téléchargement annulé".into());
+            }
             let chunk = chunk.map_err(err)?;
             file.write_all(&chunk).await.map_err(err)?;
             done += chunk.len() as u64;

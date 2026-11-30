@@ -21,7 +21,8 @@ const custom = computed(
 
 async function toggle() {
   open.value = !open.value;
-  if (!open.value || loaded.value) return;
+  // Reloaded on every opening: emulators may have been installed meanwhile.
+  if (!open.value) return;
   try {
     const r = await app.gameSettings(props.rom.id, props.rom.platform_slug);
     emulators.value = r.emulators;

@@ -198,6 +198,16 @@
     else window.addEventListener("DOMContentLoaded", apply, { once: true });
   }
 
+  // Fullscreen changed (F11, top bar button, settings): tell every view.
+  {
+    const follow = () =>
+      tauri().event.listen("app-fullscreen", ({ payload }) => {
+        window.dispatchEvent(new CustomEvent("aep-fullscreen", { detail: !!payload }));
+      });
+    if (tauri()) follow();
+    else window.addEventListener("DOMContentLoaded", follow, { once: true });
+  }
+
   // F11: AetherPlay in fullscreen / windowed (remembered for the next start).
   window.addEventListener("keydown", (e) => {
     if (e.key !== "F11" || !tauri()) return;
@@ -288,7 +298,7 @@
       : "linux";
 
   window.rommNative = {
-    shellVersion: "AetherPlay 0.8.10",
+    shellVersion: "AetherPlay 0.8.11",
     os,
     capabilities: ["launch-stage", "platform-support-all", "save-sync", "multi-disc", "launch-fullscreen"],
     launch: (request) => tauri().core.invoke("native_launch", { request }),
