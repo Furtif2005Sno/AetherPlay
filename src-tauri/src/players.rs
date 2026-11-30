@@ -129,19 +129,30 @@ fn dolphin_devices(pads: &[Pad]) -> Vec<String> {
 
 /// GameCube ports 1-4 (`Config/GCPadNew.ini`) and their plugged controller
 /// type (`Config/Dolphin.ini`, `SIDevice<n> = 6`: standard controller).
+/// Linux (XDG) Dolphin keeps its data in `<base>/share/dolphin-emu` and its
+/// settings in `~/.config/dolphin-emu`; as a Flatpak, in
+/// `~/.var/app/<id>/data/dolphin-emu` and `…/config/dolphin-emu`.
+fn xdg_dolphin_config(user: &Path) -> Option<PathBuf> {
+    if user.file_name()? != "dolphin-emu" {
+        return None;
+    }
+    let parent = user.parent()?;
+    match parent.file_name()?.to_str()? {
+        "data" => Some(parent.parent()?.join("config").join("dolphin-emu")),
+        "share" if parent.parent()?.file_name()? == ".local" => {
+            Some(parent.parent()?.parent()?.join(".config").join("dolphin-emu"))
+        }
+        _ => None,
+    }
+}
+
 pub fn dolphin(save_dir: &Path, pads: &[Pad]) -> Result<Vec<String>, String> {
     // Saves live in <user>/GC, settings in <user>/Config; on Linux (XDG) the
     // settings are in ~/.config/dolphin-emu instead, without a portable user folder.
     let user = save_dir.parent().unwrap_or(save_dir);
     let mut config = user.join("Config");
-    if cfg!(target_os = "linux") && !config.is_dir() {
-        // Flatpak: ~/.var/app/<id>/data/dolphin-emu -> ~/.var/app/<id>/config/dolphin-emu.
-        let sandbox = user.parent().filter(|d| d.file_name().is_some_and(|n| n == "data")).and_then(Path::parent);
-        if let Some(app) = sandbox {
-            config = app.join("config").join("dolphin-emu");
-        } else if let Some(home) = std::env::var_os("HOME") {
-            config = std::path::PathBuf::from(home).join(".config/dolphin-emu");
-        }
+    if !config.is_dir() {
+        config = xdg_dolphin_config(user).unwrap_or(config);
     }
     let pad_ini = config.join("GCPadNew.ini");
     let mut lines = read_lines(&pad_ini).unwrap_or_default();
@@ -295,5 +306,16 @@ mod tests {
         let core = std::fs::read_to_string(root.join("Config/Dolphin.ini")).unwrap();
         assert!(core.contains("SIDevice0 = 6") && core.contains("SIDevice1 = 6"));
         assert!(dolphin(&gc, &pads).unwrap().is_empty());
+    }
+
+    #[test]
+    fn dolphin_linux_config_folders() {
+        let p = |s: &str| std::path::PathBuf::from(s);
+        assert_eq!(super::xdg_dolphin_config(&p("/home/deck/.local/share/dolphin-emu")), Some(p("/home/deck/.config/dolphin-emu")));
+        assert_eq!(
+            super::xdg_dolphin_config(&p("/home/deck/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu")),
+            Some(p("/home/deck/.var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu"))
+        );
+        assert_eq!(super::xdg_dolphin_config(&p("/tmp/aep/dolphin")), None);
     }
 }
