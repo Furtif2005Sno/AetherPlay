@@ -136,6 +136,8 @@ Une ROM est reconnue comme mise à jour ou DLC par son nom (`[UPD]`, `[DLC]`, `v
 
 ## Consoles portables et Linux
 
+- Résolution de la fenêtre (Paramètres > AetherPlay > Affichage) : 1280 × 720, 1280 × 800, 1920 × 1080…, en mode fenêtré ; en plein écran l'écran garde sa résolution.
+
 - Les émulateurs installés en Flatpak (Dolphin, PCSX2, DuckStation, PPSSPP, RPCS3, Cemu, melonDS, Azahar, Eden, Flycast, xemu) sont détectés tout seuls et lancés avec `flatpak run`.
 - « Installer » prend Flathub pour Dolphin (GameCube/Wii), et pour les autres si l'option « Installer en Flatpak » est activée (sinon l'AppImage, comme avant).
 

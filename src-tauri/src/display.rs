@@ -161,8 +161,30 @@ pub struct Info {
     pub auto: f64,
     pub lite: bool,
     pub handheld: bool,
+    /// Chosen window resolution (pixels), None = free.
+    pub window: Option<[u32; 2]>,
+    /// The screen the window is on (pixels), for the resolutions offered.
+    pub monitor: Option<[u32; 2]>,
+}
+
+/// Puts the main window at the chosen resolution (in pixels, centred), when
+/// it is windowed: fullscreen keeps the screen's own resolution.
+pub fn apply_window_size(app: &AppHandle) {
+    let Some([w, h]) = config::load(app).window_size else { return };
+    let Some(win) = app.get_webview_window("main") else { return };
+    if win.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    let _ = win.unmaximize();
+    let _ = win.set_size(tauri::PhysicalSize::new(w, h));
+    let _ = win.center();
 }
 
 pub fn info(app: &AppHandle) -> Info {
-    Info { chosen: config::load(app).ui_scale, auto: auto_scale(app), lite: lite(app), handheld: handheld() }
+    let cfg = config::load(app);
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| [m.size().width, m.size().height]);
+    Info { chosen: cfg.ui_scale, auto: auto_scale(app), lite: lite(app), handheld: handheld(), window: cfg.window_size, monitor }
 }

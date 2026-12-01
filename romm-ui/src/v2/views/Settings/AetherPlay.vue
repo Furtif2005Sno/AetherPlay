@@ -44,6 +44,23 @@ const scaleItems = [
   { title: "Auto", value: 0 },
   ...[0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4].map((v) => ({ title: `${Math.round(v * 100)} %`, value: v })),
 ];
+// Window resolutions offered: common ones that fit the screen.
+const RESOLUTIONS: [number, number][] = [
+  [1280, 720], [1280, 800], [1366, 768], [1600, 900], [1920, 1080], [1920, 1200], [2560, 1440], [2560, 1600], [3840, 2160],
+];
+const resolutionItems = computed(() => {
+  const m = display.value?.monitor;
+  const fits = RESOLUTIONS.filter(([w, h]) => !m || (w <= m[0] && h <= m[1]));
+  return [
+    { title: "Libre (taille de la fenêtre)", value: "" },
+    ...fits.map(([w, h]) => ({ title: `${w} × ${h}${m && w === m[0] && h === m[1] ? " (écran)" : ""}`, value: `${w}x${h}` })),
+  ];
+});
+async function setResolution(v: string) {
+  const [w, h] = v.split("x").map(Number);
+  await run(() => app.setWindowSize(w && h ? [w, h] : null));
+  await loadDisplay();
+}
 async function loadDisplay() {
   try {
     display.value = await app.displayInfo();
@@ -369,6 +386,23 @@ onUnmounted(() => {
           density="compact"
           hide-details
           @update:model-value="(v: unknown) => setScale(v as number)"
+        />
+      </div>
+      <div v-if="display" class="aep-row">
+        <div class="aep-row__info">
+          <div class="aep-row__title">Résolution de la fenêtre</div>
+          <div class="aep-muted">
+            En mode fenêtré{{ display.monitor ? ` (écran : ${display.monitor[0]} × ${display.monitor[1]})` : "" }}. En plein
+            écran, l'écran garde sa propre résolution.
+          </div>
+        </div>
+        <RSelect
+          class="aep-scale"
+          :model-value="display.window ? `${display.window[0]}x${display.window[1]}` : ''"
+          :items="resolutionItems"
+          density="compact"
+          hide-details
+          @update:model-value="(v: unknown) => setResolution(v as string)"
         />
       </div>
       <div v-if="display" class="aep-toggles">

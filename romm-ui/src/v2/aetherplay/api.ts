@@ -110,6 +110,10 @@ export interface DisplayInfo {
   auto: number;
   lite: boolean;
   handheld: boolean;
+  /** Chosen window resolution in pixels, null = free. */
+  window: [number, number] | null;
+  /** Resolution of the screen the window is on. */
+  monitor: [number, number] | null;
 }
 
 export const app = {
@@ -123,6 +127,7 @@ export const app = {
   openEmulator: (platform: string, emulator: string | null) => invoke<string>("open_emulator", { platform, emulator }),
   displayInfo: () => invoke<DisplayInfo>("display_info"),
   setUiScale: (scale: number) => invoke<void>("set_ui_scale", { scale }),
+  setWindowSize: (size: [number, number] | null) => invoke<void>("set_window_size", { size }),
   setLiteEffects: (lite: boolean | null) => invoke<void>("set_lite_effects", { lite }),
   toggleFullscreen: () => invoke<boolean>("toggle_app_fullscreen"),
   fullscreenState: () => invoke<boolean>("app_fullscreen_state"),

@@ -205,6 +205,21 @@ export function useGamepad() {
   const ACTIVATE_GAP_MS = 180;
   let lastActivate = 0;
   function activateFocused() {
+    // AetherPlay: an open list (select, combobox) takes A as Enter, which
+    // picks the highlighted item. Checked first: its activator keeps the
+    // focus outside the open list, which otherwise reads as a lost focus
+    // (and a click would only close the list again).
+    const opener = document.activeElement;
+    if (opener instanceof HTMLElement) {
+      const popup = opener.getAttribute("aria-haspopup");
+      if (popup && popup !== "false" && opener.getAttribute("aria-expanded") === "true") {
+        const now = performance.now();
+        if (now - lastActivate < ACTIVATE_GAP_MS) return;
+        lastActivate = now;
+        opener.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+        return;
+      }
+    }
     // Lost focus: A first brings it back instead of doing nothing.
     if (focusLost()) {
       recoverFocus();

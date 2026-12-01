@@ -1237,6 +1237,7 @@ fn apply_fullscreen(app: &AppHandle, on: bool) {
         let _ = win.set_fullscreen(on);
         if !on {
             let _ = win.set_focus();
+            display::apply_window_size(app);
         }
     }
 }
@@ -1271,6 +1272,16 @@ fn set_ui_scale(app: AppHandle, scale: f64) -> Result<(), String> {
     cfg.ui_scale = if scale > 0.0 { scale.clamp(0.75, display::MAX_SCALE) } else { 0.0 };
     config::save(&app, &cfg)?;
     display::apply(&app);
+    Ok(())
+}
+
+/// `size`: window resolution in pixels, None = free (as the user sizes it).
+#[tauri::command]
+fn set_window_size(app: AppHandle, size: Option<[u32; 2]>) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    cfg.window_size = size.filter(|[w, h]| *w >= 640 && *h >= 400);
+    config::save(&app, &cfg)?;
+    display::apply_window_size(&app);
     Ok(())
 }
 
@@ -1648,6 +1659,7 @@ pub fn run() {
             toggle_app_fullscreen,
             display_info,
             set_ui_scale,
+            set_window_size,
             set_lite_effects,
             app_fullscreen_state,
             pads_power,

@@ -415,10 +415,12 @@ pub fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("AetherPlay")
         .inner_size(1280.0, 800.0)
-        .min_inner_size(900.0, 600.0)
+        .min_inner_size(640.0, 400.0)
         .fullscreen(game_mode() || crate::config::load(app).app_fullscreen)
         .initialization_script(BRIDGE)
         .build()?;
+    // The resolution chosen in Settings > AetherPlay > Affichage.
+    crate::display::apply_window_size(app);
     Ok(())
 }
 

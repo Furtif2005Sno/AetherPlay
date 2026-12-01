@@ -51,6 +51,9 @@ pub struct Config {
     /// Lighter effects (no blurs); None = automatic (on under Linux).
     #[serde(default)]
     pub lite_effects: Option<bool>,
+    /// Window resolution in pixels (windowed mode); None = as the user sizes it.
+    #[serde(default)]
+    pub window_size: Option<[u32; 2]>,
     /// Emulators of the yuzu family (Eden, Eglantine) set to region Europe
     /// and French, while their own setting is still the default.
     #[serde(default = "default_true")]
@@ -107,6 +110,7 @@ impl Default for Config {
             app_fullscreen: false,
             ui_scale: 0.0,
             lite_effects: None,
+            window_size: None,
             emu_europe_fr: true,
             prefer_flatpak: false,
             games: HashMap::new(),
