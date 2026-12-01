@@ -81,10 +81,35 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npm run tauri build -- --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          else
-            npm run tauri build -- --bundles ${{ matrix.bundles }}
+          build() {
+            if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+              npm run tauri build -- --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+            else
+              npm run tauri build -- --bundles ${{ matrix.bundles }}
+            fi
+          }
+          # The AppImage tools (AppRun, linuxdeploy) are downloaded during the
+          # build; a download error once shipped an HTML error page as AppRun
+          # (v0.8.13: the app did not start). Check the launcher is a real
+          # program, and rebuild with fresh downloads if it is not.
+          appimage_ok() {
+            f="$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
+            chmod +x "$f"
+            rm -rf /tmp/aep-check && mkdir /tmp/aep-check
+            (cd /tmp/aep-check && "$OLDPWD/$f" --appimage-extract >/dev/null) || return 1
+            for bin in /tmp/aep-check/squashfs-root/AppRun.wrapped /tmp/aep-check/squashfs-root/usr/bin/aetherplay; do
+              [ "$(head -c 4 "$bin" | od -An -c | tr -d ' ')" = '177ELF' ] || { echo "Invalide : $bin"; head -c 300 "$bin"; return 1; }
+            done
+          }
+          build
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            for attempt in 1 2; do
+              appimage_ok && break
+              echo "AppImage invalide, nouvelle tentative ($attempt)"
+              rm -rf ~/.cache/tauri src-tauri/target/release/bundle/appimage
+              build
+            done
+            appimage_ok
           fi
 
       # Gatekeeper reports an app without a bundle signature as "damaged", with
