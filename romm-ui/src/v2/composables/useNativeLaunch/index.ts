@@ -54,7 +54,7 @@ export function installNativeLaunchFeedback(): void {
   nativeStore.install();
 
   const unsubscribe = onNativeLaunchState((state) => {
-    const name = nativeStore.nameFor(state.romId);
+    const name = nativeStore.nameFor(state.romId) || state.romName || "";
 
     // Not a launch state, and handled before the two that end a launch: the
     // emulator has already exited by the time a save moves, so this arrives on a

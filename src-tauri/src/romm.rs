@@ -78,7 +78,13 @@ impl Client {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
-        Ok(Self { http: reqwest::Client::new(), base, user: user.into(), pass: pass.into() })
+        // Offline (train, plane): fail fast instead of waiting on a server
+        // that cannot be reached; downloads themselves have no time limit.
+        let http = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(6))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self { http, base, user: user.into(), pass: pass.into() })
     }
 
     /// Builds `base/<segments...>` with each segment percent-encoded.

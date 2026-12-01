@@ -58,7 +58,9 @@ async function refresh() {
   // The RomM server answers (through AetherPlay), every 15 s.
   if (ticks++ % 3 === 0) {
     try {
-      online.value = navigator.onLine && (await fetch("/api/heartbeat", { cache: "no-store" })).ok;
+      const res = await fetch("/api/heartbeat", { cache: "no-store" });
+      // AetherPlay answers from its cache when the server cannot be reached.
+      online.value = res.ok && !res.headers.get("x-aetherplay-offline");
     } catch {
       online.value = false;
     }
@@ -81,7 +83,11 @@ async function toggleFullscreen() {
 }
 
 const onFs = (e: Event) => (fullscreen.value = !!(e as CustomEvent<boolean>).detail);
-const onNet = () => (online.value = navigator.onLine);
+const onNet = () => {
+  ticks = 0;
+  void refresh();
+};
+const onServer = (e: Event) => (online.value = !!(e as CustomEvent<boolean>).detail);
 
 onMounted(async () => {
   if (props.part === "clock") {
@@ -93,6 +99,7 @@ onMounted(async () => {
   window.addEventListener("aep-fullscreen", onFs);
   window.addEventListener("online", onNet);
   window.addEventListener("offline", onNet);
+  window.addEventListener("aep-server-status", onServer);
   window.addEventListener("gamepadconnected", countPads);
   window.addEventListener("gamepaddisconnected", countPads);
   if (isAetherPlay()) fullscreen.value = await app.fullscreenState().catch(() => false);
@@ -103,6 +110,7 @@ onUnmounted(() => {
   window.removeEventListener("aep-fullscreen", onFs);
   window.removeEventListener("online", onNet);
   window.removeEventListener("offline", onNet);
+  window.removeEventListener("aep-server-status", onServer);
   window.removeEventListener("gamepadconnected", countPads);
   window.removeEventListener("gamepaddisconnected", countPads);
 });
@@ -125,10 +133,14 @@ onUnmounted(() => {
         </span>
       </template>
     </RTooltip>
-    <RTooltip :text="online ? 'Serveur RomM connecté' : 'Serveur RomM injoignable'" location="bottom">
+    <RTooltip
+      :text="online ? 'Serveur RomM connecté' : 'Hors ligne : jeux téléchargés jouables, sauvegardes envoyées au retour de la connexion'"
+      location="bottom"
+    >
       <template #activator="{ props: tip }">
-        <span v-bind="tip" class="aep-status__item" :class="{ 'aep-status__item--off': !online }">
+        <span v-bind="tip" class="aep-status__item" :class="{ 'aep-status__keep': !online }">
           <RIcon :icon="online ? 'mdi-wifi' : 'mdi-wifi-off'" size="16" />
+          <span v-if="!online" class="aep-status__offline">Hors ligne</span>
         </span>
       </template>
     </RTooltip>
@@ -184,6 +196,11 @@ onUnmounted(() => {
   font-size: 11px;
   font-weight: 700;
 }
+.aep-status__offline {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--r-color-status-warning, #f5a524);
+}
 .aep-status__low {
   color: var(--r-color-status-error, #ff6b6b);
 }
@@ -233,7 +250,7 @@ onUnmounted(() => {
 }
 /* Narrow windows: time and battery only. */
 html[data-bp~="sm-and-down"] .aep-status__date,
-html[data-bp~="sm-and-down"] .aep-status__item:not(.aep-status__battery) {
+html[data-bp~="sm-and-down"] .aep-status__item:not(.aep-status__battery):not(.aep-status__keep) {
   display: none;
 }
 html[data-bp~="xs"] .aep-status--clock {

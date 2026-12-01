@@ -101,6 +101,14 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - Pendant la préparation (ROM, sauvegarde, core), une barre au style de l'époque de la console remplace le bouton Jouer : pixels Game Boy (8 bits), rayures SNES (16 bits), blocs façon XP (32/64 bits), vert brillant façon Windows 7 (années 2000), barre fine (récentes). Option « Barres de chargement rétro » dans Paramètres > AetherPlay > Affichage.
 - En naviguant ailleurs, la progression reste visible en haut à droite : clic pour revenir au jeu, croix pour annuler.
 
+## Hors ligne et sauvegardes
+
+- AetherPlay s'ouvre sans connexion au serveur (train, avion) : bibliothèque et pages de jeux telles qu'elles étaient à la dernière connexion, « Hors ligne » en haut à droite. Les jeux déjà téléchargés se lancent (fiche du jeu gardée dès que sa page a été ouverte en ligne ou qu'il a été lancé une fois).
+- Hors ligne, la sauvegarde locale est utilisée ; elle est envoyée à RomM dès que le serveur répond (vérifié toutes les 3 minutes), sans attendre le prochain lancement du jeu.
+- Une copie locale des sauvegardes est gardée à chaque fin de partie (les 5 dernières par jeu, dossier `save-copies` des données d'AetherPlay).
+- Conflit (joué hors ligne ici et ailleurs entre-temps) : la partie la plus récente reste la sauvegarde de RomM, l'autre est gardée dans RomM en copie « conflit » (emplacement `aetherplay-conflit`). Rien n'est écrasé.
+- La page d'un jeu se met à jour quand une sauvegarde est envoyée, quand le serveur revient, et toutes les 90 secondes.
+
 ## Mises à jour et DLC
 
 Rangement conseillé dans RomM : un dossier par jeu avec le jeu de base, et dedans `update/` et `dlc/`. AetherPlay lance le jeu de base (pas le `.m3u` que RomM ajoute au zip) et charge les mises à jour et DLC de ces dossiers.

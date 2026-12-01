@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, LazyLock, RwLock},
 };
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, http};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, http};
 
 /// Origin the `romm` scheme is served from (WebView2 maps custom schemes to http).
 pub const ORIGIN: &str = if cfg!(windows) { "http://romm.localhost" } else { "romm://localhost" };
@@ -31,6 +31,8 @@ fn new_session() -> (reqwest::Client, Arc<Jar>) {
     let client = reqwest::Client::builder()
         .user_agent("aetherplay")
         .cookie_provider(jar.clone())
+        // Offline: answer from the cache quickly rather than hang.
+        .connect_timeout(std::time::Duration::from_secs(6))
         .build()
         .expect("http client");
     (client, jar)
@@ -202,6 +204,48 @@ fn image_response(path: &str, bytes: Vec<u8>) -> http::Response<Vec<u8>> {
         .expect("valid response")
 }
 
+/// Whether the RomM server answered last time (offline mode otherwise).
+static ONLINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn online() -> bool {
+    ONLINE.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Records whether the server answers; the interface hears about changes
+/// (`server-status`), and pending save uploads go out when it comes back.
+pub fn set_online(app: &AppHandle, on: bool) {
+    if ONLINE.swap(on, std::sync::atomic::Ordering::SeqCst) != on {
+        log(app, if on { "serveur RomM joignable : mode en ligne" } else { "serveur RomM injoignable : mode hors ligne" });
+        let _ = app.emit("server-status", on);
+        if on {
+            crate::retry_pending_saves(app.clone());
+        }
+    }
+}
+
+/// API answers (library, game pages, account…) kept on disk, served when
+/// the server cannot be reached: AetherPlay opens and plays offline.
+/// File contents and downloads are not kept here.
+fn api_cache_file(app: &AppHandle, path: &str, path_and_query: &str) -> Option<PathBuf> {
+    if !path.starts_with("/api/") || path.contains("/content") || path.contains("/download") {
+        return None;
+    }
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path_and_query.hash(&mut h);
+    Some(app.path().app_cache_dir().ok()?.join("api").join(format!("{:016x}.json", h.finish())))
+}
+
+async fn offline_answer(file: &Option<PathBuf>) -> Option<http::Response<Vec<u8>>> {
+    let bytes = tokio::fs::read(file.as_ref()?).await.ok()?;
+    http::Response::builder()
+        .status(200)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header("x-aetherplay-offline", "1")
+        .body(bytes)
+        .ok()
+}
+
 async fn proxy(app: &AppHandle, req: http::Request<Vec<u8>>) -> Result<http::Response<Vec<u8>>, String> {
     let cfg = config::load(app);
     if cfg.server_url.is_empty() {
@@ -251,8 +295,37 @@ async fn proxy(app: &AppHandle, req: http::Request<Vec<u8>>) -> Result<http::Res
     if writes && let Some(token) = csrf(&cookies) {
         rb = rb.header("x-csrftoken", token);
     }
-    let res = rb.body(req.into_body()).send().await.map_err(|e| e.to_string())?;
+    let cached_api = (method == reqwest::Method::GET).then(|| api_cache_file(app, &path, &pq)).flatten();
+    // Debug builds: `AETHERPLAY_FORCE_OFFLINE=1` acts as if the server could not be reached.
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AETHERPLAY_FORCE_OFFLINE").is_some() && path.starts_with("/api/") {
+        set_online(app, false);
+        return offline_answer(&cached_api).await.ok_or_else(|| "hors ligne (simulé)".to_string());
+    }
+    let res = match rb.body(req.into_body()).send().await {
+        Ok(res) => res,
+        Err(e) => {
+            if path.starts_with("/api/") && (e.is_connect() || e.is_timeout()) {
+                set_online(app, false);
+            }
+            if let Some(answer) = offline_answer(&cached_api).await {
+                return Ok(answer);
+            }
+            return Err(e.to_string());
+        }
+    };
     let status = res.status();
+    // A proxy in front of RomM answering for it: the server itself is down.
+    if matches!(status.as_u16(), 502..=504) {
+        if path.starts_with("/api/") {
+            set_online(app, false);
+        }
+        if let Some(answer) = offline_answer(&cached_api).await {
+            return Ok(answer);
+        }
+    } else if path.starts_with("/api/") {
+        set_online(app, true);
+    }
     if path == "/api/login" || path == "/api/logout" || path == "/api/users/me" || (status.as_u16() >= 400 && path.starts_with("/api/")) {
         log(app, &format!("{method} {path} -> {} (auth: {auth})", status.as_u16()));
     }
@@ -283,7 +356,29 @@ async fn proxy(app: &AppHandle, req: http::Request<Vec<u8>>) -> Result<http::Res
             out = out.header(name.as_str(), value.as_bytes());
         }
     }
+    let is_json = res
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("json"));
     let body = res.bytes().await.map_err(|e| e.to_string())?.to_vec();
+    if status == reqwest::StatusCode::OK
+        && is_json
+        && body.len() < 16 << 20
+        && let Some(file) = &cached_api
+    {
+        if let Some(dir) = file.parent() {
+            let _ = tokio::fs::create_dir_all(dir).await;
+        }
+        let _ = tokio::fs::write(file, &body).await;
+        // A game page seen online: its record is kept for launching it offline.
+        if let Some(id) = path.strip_prefix("/api/roms/").and_then(|r| r.parse::<u64>().ok())
+            && let Ok(rom) = serde_json::from_slice::<crate::romm::Rom>(&body)
+            && rom.id == id
+        {
+            crate::offline_rom_save(app, &rom);
+        }
+    }
     if status == reqwest::StatusCode::OK
         && let Some(file) = cached_image
     {

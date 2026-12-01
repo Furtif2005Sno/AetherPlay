@@ -313,6 +313,101 @@ impl Drop for LaunchLock {
     }
 }
 
+/// Logs a save conflict (console and another device both played) and the
+/// page's message for it: RomM's "archived" outcome when RomM's save stayed.
+fn conflict_sync(app: &AppHandle, rom_id: u64, sent: &saves::Sent) -> Value {
+    if *sent == saves::Sent::KeptServer {
+        shell::log(app, &format!("sync rom={rom_id}: conflit, la sauvegarde de RomM est plus récente : elle reste, celle de cet appareil est gardée en copie « conflit »"));
+        json!({ "action": "archived", "slot": saves::CONFLICT_SLOT })
+    } else {
+        shell::log(app, &format!("sync rom={rom_id}: conflit, celle de cet appareil est plus récente : envoyée, l'ancienne de RomM gardée en copie « conflit »"));
+        json!({ "action": "uploaded", "slot": saves::SLOT })
+    }
+}
+
+fn offline_rom_file(app: &AppHandle, rom_id: u64) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join("offline").join("roms").join(format!("{rom_id}.json")))
+}
+
+/// Keeps the game's record for launching it offline.
+pub(crate) fn offline_rom_save(app: &AppHandle, rom: &romm::Rom) {
+    if let (Some(file), Ok(json)) = (offline_rom_file(app, rom.id), serde_json::to_vec(rom)) {
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(file, json);
+    }
+}
+
+fn offline_rom_load(app: &AppHandle, rom_id: u64) -> Option<romm::Rom> {
+    serde_json::from_slice(&std::fs::read(offline_rom_file(app, rom_id)?).ok()?).ok()
+}
+
+static RETRYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sends the saves whose upload failed (played offline, server down), in
+/// the background, without waiting for the game's next launch. Called when
+/// the server answers again and every few minutes.
+pub(crate) fn retry_pending_saves(app: AppHandle) {
+    if RETRYING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let _ = retry_pending_saves_now(&app).await;
+        RETRYING.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
+async fn retry_pending_saves_now(app: &AppHandle) -> Option<()> {
+    // A game being launched or played handles its own saves.
+    if LAUNCHING.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
+    let data_dir = app.path().app_local_data_dir().ok()?;
+    let mut index = saves::Index::load(data_dir.join("saves-index.json"));
+    let pending = index.pending_all();
+    if pending.is_empty() {
+        return None;
+    }
+    let client = client(app).ok()?;
+    let cfg = config::load(app);
+    let vars = path_vars(app).ok()?;
+    for (rom_id, emu_id) in pending {
+        let rom = match client.rom(rom_id).await {
+            Ok(rom) => rom,
+            Err(e) => {
+                shell::log(app, &format!("sync rom={rom_id}: envoi en attente, serveur toujours injoignable ({e})"));
+                return None;
+            }
+        };
+        let Some(emu) = emulators::catalog().iter().find(|e| e.id == emu_id) else { continue };
+        let Some(exe) = cfg.emulator_paths.get(&emu.id).filter(|p| !p.is_empty()) else { continue };
+        let Ok(dest) = rom_path(app, &rom) else { continue };
+        let target = if dest.is_dir() { roms::launch_target(&dest, &rom.fs_name).unwrap_or(dest.clone()) } else { dest.clone() };
+        let save_dirs = emu.save_dirs(exe, Some(&target), &vars, &cfg.save_dirs);
+        if save_dirs.is_empty() {
+            continue;
+        }
+        match saves::upload(&client, &rom, &emu.id, emu.core(&rom.platform_slug), &save_dirs, &dest, None, &mut index).await {
+            Ok(sent) => {
+                let _ = index.set_pending(rom_id, &emu.id, false);
+                let sync = match sent {
+                    saves::Sent::KeptServer | saves::Sent::KeptLocal => conflict_sync(app, rom_id, &sent),
+                    _ => {
+                        shell::log(app, &format!("sync rom={rom_id}: envoi en attente réussi (en arrière-plan)"));
+                        json!({ "action": "uploaded", "slot": saves::SLOT })
+                    }
+                };
+                // Sent in the background: the page may not know the game's name.
+                let name = rom.name.clone().unwrap_or_else(|| rom.fs_name.clone());
+                launch_state(app, rom_id, json!({ "status": "sync", "sync": sync, "romName": name }));
+            }
+            Err(e) => shell::log(app, &format!("sync rom={rom_id}: envoi en attente impossible ({e})")),
+        }
+    }
+    Some(())
+}
+
 /// Extracts a downloaded zip, reporting progress as the "extract" stage (the
 /// game folder, or an update/DLC folder when `file` is given).
 async fn extract_reporting(app: &AppHandle, rom_id: u64, zip: PathBuf, dir: PathBuf, file: Option<String>) -> Result<(), String> {
@@ -375,7 +470,22 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         LaunchError { code, message }
     };
     let client = client(&app).map_err(|e| fail("session-expired", e))?;
-    let rom = client.rom(rom_id).await.map_err(|e| fail("invalid-request", e))?;
+    // Offline (train, plane): the game's record from the last time it was
+    // seen, and its downloaded copy.
+    let rom = match client.rom(rom_id).await {
+        Ok(rom) => {
+            offline_rom_save(&app, &rom);
+            rom
+        }
+        Err(e) => match offline_rom_load(&app, rom_id) {
+            Some(rom) => {
+                shell::log(&app, &format!("launch rom={rom_id}: serveur injoignable ({e}), mode hors ligne"));
+                rom
+            }
+            None => return Err(fail("invalid-request", e)),
+        },
+    };
+    let offline = !shell::online();
     let cfg = config::load(&app);
     // The game's own settings (emulator, fullscreen, options), if any.
     let game = cfg.games.get(&rom_id.to_string()).cloned().unwrap_or_default();
@@ -738,12 +848,19 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     // A previous upload failed: the local save is newer than RomM's. Send it
     // first; while that fails, keep it (never replace it with RomM's copy).
     let mut keep_local = false;
-    if !save_dirs.is_empty() && index.pending(rom.id, &emu.id) {
+    if !save_dirs.is_empty() && index.pending(rom.id, &emu.id) && offline {
+        keep_local = true;
+    } else if !save_dirs.is_empty() && index.pending(rom.id, &emu.id) {
         let core = emu.core(&rom.platform_slug);
         match saves::upload(&client, &rom, &emu.id, core, &save_dirs, &dest, None, &mut index).await {
-            Ok(_) => {
+            Ok(sent) => {
                 let _ = index.set_pending(rom.id, &emu.id, false);
-                shell::log(&app, &format!("sync rom={rom_id}: envoi en attente réussi"));
+                if matches!(sent, saves::Sent::KeptServer | saves::Sent::KeptLocal) {
+                    let sync = conflict_sync(&app, rom_id, &sent);
+                    launch_state(&app, rom_id, json!({ "status": "sync", "sync": sync }));
+                } else {
+                    shell::log(&app, &format!("sync rom={rom_id}: envoi en attente réussi"));
+                }
             }
             Err(e) => {
                 keep_local = true;
@@ -751,7 +868,10 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             }
         }
     }
-    if !save_dirs.is_empty() && !keep_local {
+    if offline && !save_dirs.is_empty() {
+        shell::log(&app, &format!("sync rom={rom_id}: hors ligne, sauvegarde locale utilisée (envoyée au retour de la connexion)"));
+    }
+    if !save_dirs.is_empty() && !keep_local && !offline {
         if cancelled(rom_id) {
             return Err(fail("download-failed", "Lancement annulé".into()));
         }
@@ -848,7 +968,8 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         dualscreen::start(&emu.id, pid);
     }
     // The Android controller switches to this console's layout.
-    phone::game_started(&rom, client.cover(&rom).await);
+    let cover = if offline { None } else { client.cover(&rom).await };
+    phone::game_started(&rom, cover);
     relay::game_started(app.clone(), client.clone(), rom.id);
     if guest {
         shell::log(&app, &format!("jeu à distance rom={rom_id}: connexion à la partie de l'hôte"));
@@ -920,12 +1041,16 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         }
         let core = emu.core(&rom.platform_slug);
         let action = match saves::upload(&client, &rom, &emu.id, core, &save_dirs, &dest, Some(started), &mut index).await {
-            Ok(true) => {
+            Ok(saves::Sent::Saved) => {
                 let _ = index.set_pending(rom.id, &emu.id, false);
                 shell::log(&app2, &format!("sync rom={rom_id}: sauvegarde envoyée sur RomM"));
                 Some(json!({ "action": "uploaded", "slot": saves::SLOT }))
             }
-            Ok(false) => {
+            Ok(sent @ (saves::Sent::KeptServer | saves::Sent::KeptLocal)) => {
+                let _ = index.set_pending(rom.id, &emu.id, false);
+                Some(conflict_sync(&app2, rom_id, &sent))
+            }
+            Ok(saves::Sent::Nothing) => {
                 let dirs: Vec<String> = save_dirs.iter().map(|d| d.display().to_string()).collect();
                 shell::log(&app2, &format!("sync rom={rom_id}: aucun fichier modifié pendant la partie dans {dirs:?}"));
                 None
@@ -934,10 +1059,18 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                 // Retried before the next session; until then RomM's older copy
                 // never replaces this one.
                 let _ = index.set_pending(rom.id, &emu.id, true);
-                shell::log(&app2, &format!("sync rom={rom_id}: envoi échoué, réessayé au prochain lancement : {e}"));
+                shell::log(&app2, &format!("sync rom={rom_id}: envoi échoué, renvoyé dès que le serveur répond : {e}"));
                 Some(json!({ "action": "failed", "slot": saves::SLOT, "detail": e }))
             }
         };
+        // Always a local copy of the game's saves, whatever RomM said.
+        if let Ok(dir) = app2.path().app_local_data_dir() {
+            match saves::snapshot(&index, rom.id, &emu.id, &save_dirs, &dir.join("save-copies")) {
+                Ok(Some(path)) => shell::log(&app2, &format!("sync rom={rom_id}: copie locale : {}", path.display())),
+                Ok(None) => {}
+                Err(e) => shell::log(&app2, &format!("sync rom={rom_id}: copie locale impossible : {e}")),
+            }
+        }
         if let Some(sync) = action {
             launch_state(&app2, rom_id, json!({ "status": "sync", "sync": sync }));
         }
@@ -1403,6 +1536,17 @@ pub fn run() {
             tauri::async_runtime::spawn(async move { responder.respond(shell::handle(&app, req).await) });
         })
         .setup(|app| {
+            // Pending save uploads: at start, then every 3 minutes.
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                        retry_pending_saves(handle.clone());
+                        tokio::time::sleep(std::time::Duration::from_secs(160)).await;
+                    }
+                });
+            }
             #[cfg(debug_assertions)]
             sim_launch(app.handle().clone());
             install_crash_log(app.handle());

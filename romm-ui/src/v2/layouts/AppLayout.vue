@@ -21,6 +21,7 @@ import { useStreamingStore } from "@/stores/streaming";
 import ConsoleHints from "@/v2/aetherplay/ConsoleHints.vue";
 import LaunchTracker from "@/v2/aetherplay/LaunchTracker.vue";
 import { installFocusGuard } from "@/v2/aetherplay/focusGuard";
+import { installLiveSync } from "@/v2/aetherplay/liveSync";
 import PadKeyboard from "@/v2/aetherplay/PadKeyboard.vue";
 import RemotePlayInvites from "@/v2/aetherplay/RemotePlayInvites.vue";
 import AppNav from "@/v2/components/AppShell/AppNav.vue";
@@ -156,6 +157,8 @@ const { install: installGamepad } = useGamepad();
 const { install: installGlobalHotkeys } = useGlobalHotkeys();
 const { install: installSpatialNav } = useSpatialNav();
 const router = useRouter();
+// AetherPlay: saves and game records follow RomM without a restart.
+installLiveSync(router);
 
 let removeBackMorph: (() => void) | null = null;
 let removeGalleryProvenance: (() => void) | null = null;

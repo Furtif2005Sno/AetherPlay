@@ -95,6 +95,8 @@ export interface PlaySessionSummary {
 export interface LaunchState {
   romId: number;
   status: LaunchStatus;
+  /** AetherPlay: the game's name, for saves sent in the background. */
+  romName?: string;
   /** What is being fetched while downloading. Absent means the ROM.
    *  "emulator" covers both fetching a standalone emulator and the wait while
    *  the user installs it, which has no progress to report. "save" is the save

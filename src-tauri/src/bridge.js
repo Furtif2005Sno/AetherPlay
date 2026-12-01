@@ -198,6 +198,16 @@
     else window.addEventListener("DOMContentLoaded", apply, { once: true });
   }
 
+  // RomM server reachable or not (offline mode): tell every view.
+  {
+    const follow = () =>
+      tauri().event.listen("server-status", ({ payload }) => {
+        window.dispatchEvent(new CustomEvent("aep-server-status", { detail: !!payload }));
+      });
+    if (tauri()) follow();
+    else window.addEventListener("DOMContentLoaded", follow, { once: true });
+  }
+
   // Fullscreen changed (F11, top bar button, settings): tell every view.
   {
     const follow = () =>
@@ -298,7 +308,7 @@
       : "linux";
 
   window.rommNative = {
-    shellVersion: "AetherPlay 0.8.17",
+    shellVersion: "AetherPlay 0.8.18",
     os,
     capabilities: ["launch-stage", "platform-support-all", "save-sync", "multi-disc", "launch-fullscreen"],
     launch: (request) => tauri().core.invoke("native_launch", { request }),

@@ -22,6 +22,8 @@ use std::{
 };
 
 pub const SLOT: &str = "aetherplay";
+/// Slot of the copies kept when the console and RomM both moved on.
+pub const CONFLICT_SLOT: &str = "aetherplay-conflit";
 const ZIP_PREFIX: &str = "aetherplay-";
 const MAX_DEPTH: usize = 8;
 
@@ -62,6 +64,32 @@ impl Index {
         self.map.get(PENDING).is_some_and(|s| s.contains(&format!("{rom_id}:{emu}")))
     }
 
+    /// When RomM's save that the local one comes from was written (restored
+    /// or sent from here): RomM newer than that means another device played.
+    pub fn base(&self, rom_id: u64, emu: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.map
+            .get(&format!("{BASE}{rom_id}:{emu}"))?
+            .iter()
+            .next()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.with_timezone(&chrono::Utc))
+    }
+
+    pub fn set_base(&mut self, rom_id: u64, emu: &str, at: chrono::DateTime<chrono::Utc>) -> Result<(), String> {
+        self.map.insert(format!("{BASE}{rom_id}:{emu}"), BTreeSet::from([at.to_rfc3339()]));
+        self.save()
+    }
+
+    /// Every game with an upload waiting: (rom id, emulator id).
+    pub fn pending_all(&self) -> Vec<(u64, String)> {
+        self.map
+            .get(PENDING)
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k.split_once(':').and_then(|(id, emu)| Some((id.parse().ok()?, emu.to_string()))))
+            .collect()
+    }
+
     pub fn set_pending(&mut self, rom_id: u64, emu: &str, pending: bool) -> Result<(), String> {
         let set = self.map.entry(PENDING.to_string()).or_default();
         let key = format!("{rom_id}:{emu}");
@@ -75,6 +103,38 @@ impl Index {
 }
 
 const PENDING: &str = "__pending_uploads__";
+const BASE: &str = "__base__";
+
+/// Local copies kept per game (the oldest are removed).
+const COPIES_KEPT: usize = 5;
+
+/// Copies the game's save set (the files the index knows for it) into
+/// `root/<rom id>-<emulator>/<date>/`, keeping the last few copies: a local
+/// copy of every downloaded game's saves, whatever happens with RomM.
+pub fn snapshot(index: &Index, rom_id: u64, emu: &str, dirs: &[PathBuf], root: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(keys) = index.map.get(&format!("{rom_id}:{emu}")) else { return Ok(None) };
+    let files: Vec<(String, PathBuf)> =
+        keys.iter().filter_map(|k| resolve(dirs, k).filter(|p| p.is_file()).map(|p| (to_portable(k), p))).collect();
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let game = root.join(format!("{rom_id}-{emu}"));
+    let dest = game.join(chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string());
+    for (rel, src) in &files {
+        let out = dest.join(rel);
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(err)?;
+        }
+        std::fs::copy(src, &out).map_err(err)?;
+    }
+    let mut copies: Vec<PathBuf> =
+        std::fs::read_dir(&game).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    copies.sort();
+    while copies.len() > COPIES_KEPT {
+        let _ = std::fs::remove_dir_all(copies.remove(0));
+    }
+    Ok(Some(dest))
+}
 
 /// `"<idx>/<a/b/c>"` -> absolute path inside `dirs[idx]`, rejecting traversal.
 fn resolve(dirs: &[PathBuf], key: &str) -> Option<PathBuf> {
@@ -269,6 +329,7 @@ pub async fn restore(
     let ours = |s: &crate::romm::Save| s.emulator.as_deref() == Some(emu) && s.slot.as_deref() == Some(SLOT);
     let latest = saves
         .into_iter()
+        .filter(|s| s.slot.as_deref() != Some(CONFLICT_SLOT))
         .filter(|s| ours(s) || (single_file_as.is_some() && !s.file_name.starts_with(ZIP_PREFIX)))
         .max_by_key(|s| s.updated_at);
     let Some(save) = latest else {
@@ -337,6 +398,9 @@ pub async fn restore(
     } else {
         format!("« {} » : copie locale déjà identique", save.file_name)
     };
+    if no_profile == 0 {
+        index.set_base(rom.id, emu, save.updated_at)?;
+    }
     Ok(Restored { message, deferred: no_profile > 0 })
 }
 
@@ -365,9 +429,26 @@ fn changed_since(dirs: &[PathBuf], since: SystemTime) -> Vec<String> {
     out
 }
 
+/// What an upload did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// Nothing changed: nothing sent.
+    Nothing,
+    /// Sent as RomM's save for this game.
+    Saved,
+    /// RomM's save is more recent (played on another device meanwhile): it
+    /// stays the save, this one is kept in RomM as a conflict copy.
+    KeptServer,
+    /// This one is more recent: sent as the save, RomM's previous one kept
+    /// as a conflict copy.
+    KeptLocal,
+}
+
 /// Uploads the game's save set if the session changed anything (`started`:
 /// session start), or the whole set as it is (`None`: retry of a failed
-/// upload). Returns `false` when there was nothing to upload.
+/// upload). Never overwrites a RomM save written by another device since
+/// this one was based on it: the more recent of the two stays the save and
+/// the other is kept as a conflict copy (see `Sent`).
 #[allow(clippy::too_many_arguments)]
 pub async fn upload(
     client: &Client,
@@ -378,7 +459,7 @@ pub async fn upload(
     rom_root: &Path,
     started: Option<SystemTime>,
     index: &mut Index,
-) -> Result<bool, String> {
+) -> Result<Sent, String> {
     let set = if let Some(started) = started {
         // File timestamps are coarser than SystemTime::now() on Windows (~16 ms ticks).
         let since = started - std::time::Duration::from_secs(1);
@@ -388,7 +469,7 @@ pub async fn upload(
             .filter(|k| resolve(dirs, k).is_some_and(|p| !p.starts_with(rom_root)))
             .collect();
         if changed.is_empty() {
-            return Ok(false);
+            return Ok(Sent::Nothing);
         }
         let set = index.entry(rom.id, emu);
         set.extend(changed);
@@ -400,8 +481,14 @@ pub async fn upload(
     let keys: Vec<String> = set.iter().cloned().collect();
     index.save()?;
     if keys.is_empty() {
-        return Ok(false);
+        return Ok(Sent::Nothing);
     }
+    // Most recent change of the local set (the console's play time).
+    let local_at: Option<chrono::DateTime<chrono::Utc>> = keys
+        .iter()
+        .filter_map(|k| resolve(dirs, k).and_then(|p| modified(&p)))
+        .max()
+        .map(chrono::DateTime::<chrono::Utc>::from);
 
     let (file_name, data) = match keys.as_slice() {
         [single] if single.starts_with("0/") && !single[2..].contains('/') => {
@@ -420,17 +507,76 @@ pub async fn upload(
             (format!("{ZIP_PREFIX}{emu}.zip"), zip.finish().map_err(err)?.into_inner())
         }
     };
+    // RomM's current save for this game and emulator, and whether another
+    // device wrote it after the one this console's save comes from.
+    let server = client
+        .saves(rom.id)
+        .await?
+        .into_iter()
+        .filter(|s| s.emulator.as_deref() == Some(emu) && s.slot.as_deref() == Some(SLOT))
+        .max_by_key(|s| s.updated_at);
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M").to_string();
+    let conflict_name = |name: &str| match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}-conflit-{stamp}.{ext}"),
+        None => format!("{name}-conflit-{stamp}"),
+    };
+    let mut outcome = Sent::Saved;
+    if let Some(server) = &server {
+        match conflict(server.updated_at, index.base(rom.id, emu), local_at) {
+            Some(Sent::KeptServer) => {
+                // Played more recently elsewhere: RomM's save stays the save.
+                send(client, rom, emu, core, CONFLICT_SLOT, &conflict_name(&file_name), data).await?;
+                return Ok(Sent::KeptServer);
+            }
+            Some(_) => {
+                // This console played last: keep RomM's previous save aside first.
+                let previous = client.save_content(server.id).await?;
+                if !previous.is_empty() {
+                    send(client, rom, emu, core, CONFLICT_SLOT, &conflict_name(&server.file_name), previous).await?;
+                }
+                outcome = Sent::KeptLocal;
+            }
+            None => {}
+        }
+    }
+    send(client, rom, emu, core, SLOT, &file_name, data).await?;
+    // RomM's new save is what this console's save now comes from.
+    if let Some(latest) = client
+        .saves(rom.id)
+        .await
+        .ok()
+        .and_then(|v| v.into_iter().filter(|s| s.emulator.as_deref() == Some(emu) && s.slot.as_deref() == Some(SLOT)).max_by_key(|s| s.updated_at))
+    {
+        index.set_base(rom.id, emu, latest.updated_at)?;
+    }
+    Ok(outcome)
+}
+
+/// A conflict: RomM's save (`server`) was written after the one this
+/// console's save comes from (`base`; unknown: the local save's own time).
+/// The more recent play wins: `KeptServer` or `KeptLocal`. None: no conflict.
+fn conflict(
+    server: chrono::DateTime<chrono::Utc>,
+    base: Option<chrono::DateTime<chrono::Utc>>,
+    local: Option<chrono::DateTime<chrono::Utc>>,
+) -> Option<Sent> {
+    let base = base.or(local)?;
+    if server <= base {
+        return None;
+    }
+    Some(if local.is_none_or(|l| server >= l) { Sent::KeptServer } else { Sent::KeptLocal })
+}
+
+async fn send(client: &Client, rom: &Rom, emu: &str, core: Option<&str>, slot: &str, file_name: &str, data: Vec<u8>) -> Result<(), String> {
     let size = data.len() as u64;
-    let stored = client
-        .upload_save(SaveUpload { rom_id: rom.id, emulator: emu, core, slot: SLOT, file_name: &file_name }, data)
-        .await?;
+    let stored = client.upload_save(SaveUpload { rom_id: rom.id, emulator: emu, core, slot, file_name }, data).await?;
     // RomM answers with what it stored: an empty or truncated file is a failure.
     if let Some(stored) = stored
         && stored != size
     {
         return Err(format!("RomM a reçu {stored} octets au lieu de {size}"));
     }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -540,5 +686,39 @@ mod tests {
         let changed = changed_since(std::slice::from_ref(&root), since);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(changed, vec!["0/sub/new.sav".to_string()]);
+    }
+
+    #[test]
+    fn snapshot_keeps_the_last_copies() {
+        let root = std::env::temp_dir().join(format!("aep-snap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let saves = root.join("saves");
+        std::fs::create_dir_all(saves.join("sub")).unwrap();
+        std::fs::write(saves.join("sub/game.sav"), b"x").unwrap();
+        let mut index = Index::load(root.join("index.json"));
+        index.entry(7, "eden").insert("0/sub/game.sav".into());
+        let copies = root.join("copies");
+        for _ in 0..7 {
+            let out = snapshot(&index, 7, "eden", &[saves.clone()], &copies).unwrap().unwrap();
+            assert!(out.join("0/sub/game.sav").is_file() || out.join("sub/game.sav").is_file());
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+        }
+        assert_eq!(std::fs::read_dir(copies.join("7-eden")).unwrap().count(), COPIES_KEPT);
+        assert!(snapshot(&index, 8, "eden", &[saves], &copies).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conflicts_keep_the_most_recent_play() {
+        let t = |h: u32| chrono::DateTime::parse_from_rfc3339(&format!("2026-12-01T{h:02}:00:00Z")).unwrap().with_timezone(&chrono::Utc);
+        // RomM unchanged since this console's save was restored: no conflict.
+        assert_eq!(conflict(t(10), Some(t(10)), Some(t(15))), None);
+        // Played offline at 12h, another device saved at 14h: RomM's stays.
+        assert_eq!(conflict(t(14), Some(t(10)), Some(t(12))), Some(Sent::KeptServer));
+        // Another device saved at 11h, this console played until 13h: this one wins.
+        assert_eq!(conflict(t(11), Some(t(10)), Some(t(13))), Some(Sent::KeptLocal));
+        // Base unknown (older AetherPlay): judged on the local save's time.
+        assert_eq!(conflict(t(9), None, Some(t(12))), None);
+        assert_eq!(conflict(t(14), None, Some(t(12))), Some(Sent::KeptServer));
     }
 }
