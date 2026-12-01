@@ -298,7 +298,7 @@
       : "linux";
 
   window.rommNative = {
-    shellVersion: "AetherPlay 0.8.12",
+    shellVersion: "AetherPlay 0.8.13",
     os,
     capabilities: ["launch-stage", "platform-support-all", "save-sync", "multi-disc", "launch-fullscreen"],
     launch: (request) => tauri().core.invoke("native_launch", { request }),
@@ -313,6 +313,7 @@
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    openSettings: () => tauri().core.invoke("open_settings"),
+    // No `openSettings`: AetherPlay's settings are in the interface itself
+    // (Settings > AetherPlay), so RomM hides its "open the app's settings" button.
   };
 })();

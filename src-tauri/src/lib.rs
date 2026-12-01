@@ -895,7 +895,9 @@ fn native_platform_support(app: AppHandle, queries: Vec<Value>) -> HashMap<Strin
 
 /// `rommNative.openSettings`: the app's own settings in a separate window.
 #[tauri::command]
-fn open_settings(app: AppHandle) -> Result<(), String> {
+// Async: creating a window from a synchronous command deadlocks WebView2 on
+// Windows (blank window that cannot be closed).
+async fn open_settings(app: AppHandle) -> Result<(), String> {
     shell::open_settings(&app).map_err(|e| e.to_string())
 }
 
