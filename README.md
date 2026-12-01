@@ -103,7 +103,9 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 
 ## Mises à jour et DLC
 
-Quand RomM range les mises à jour et DLC d'un jeu comme des ROMs séparées du même jeu (versions liées), AetherPlay les télécharge avec le jeu :
+Rangement conseillé dans RomM : un dossier par jeu avec le jeu de base, et dedans `update/` et `dlc/`. AetherPlay lance le jeu de base (pas le `.m3u` que RomM ajoute au zip) et charge les mises à jour et DLC de ces dossiers.
+
+Quand RomM range les mises à jour et DLC d'un jeu comme des ROMs séparées du même jeu (versions liées), AetherPlay les télécharge aussi avec le jeu :
 - Switch et Switch 2 (Eden, Eglantine) : chargées avec le jeu (contenu externe), sans installation ;
 - 3DS (Azahar) : fichiers `.cia` installés une fois (`azahar -i`) ;
 - Wii U (Cemu) : titres décompressés (`code/content/meta`) copiés dans `mlc01` ; les paquets chiffrés (`.app/.tmd`) restent à installer depuis Cemu.

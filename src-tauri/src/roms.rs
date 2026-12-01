@@ -20,6 +20,14 @@ const LARGEST_WINS: &[&str] = &["xci", "nsp", "xcz", "nsz"];
 /// 000, updates in 800, DLC in their index) and often a tag
 /// (`[UPD]`, `[DLC]`, `[v131072]` for an update version).
 pub fn switch_role(p: &Path) -> u8 {
+    // RomM's layout: the base game in the game's folder, updates in `update/`
+    // and DLC in `dlc/`.
+    let in_extras_folder = p.parent().into_iter().flat_map(Path::components).any(|c| {
+        matches!(c.as_os_str().to_string_lossy().to_lowercase().as_str(), "dlc" | "dlcs" | "update" | "updates" | "patch" | "patches")
+    });
+    if in_extras_folder {
+        return 2;
+    }
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let ids: Vec<&str> = name
         .split(|c: char| !c.is_ascii_hexdigit())
@@ -78,6 +86,32 @@ fn ext(p: &Path) -> String {
     p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase()
 }
 
+/// Whether an .m3u lists disc images (a real multi-disc playlist).
+fn lists_discs(m3u: &Path) -> bool {
+    const DISCS: &[&str] = &["cue", "chd", "gdi", "ccd", "mds", "iso", "cso", "bin", "img", "pbp", "rvz", "gcm"];
+    std::fs::read_to_string(m3u).is_ok_and(|t| {
+        t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).any(|l| DISCS.contains(&ext(Path::new(l)).as_str()))
+    })
+}
+
+/// Files with extension `wanted` in an extracted ROM folder, other than the
+/// one launched: updates and DLC shipped with the game.
+pub fn extra_files(dir: &Path, target: &Path, wanted: &[&str]) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    files(dir, 0, &mut all);
+    all.sort();
+    all.into_iter().filter(|p| p != target && wanted.contains(&ext(p).as_str())).collect()
+}
+
+/// Folders holding those extra files (each registered as external content).
+pub fn extra_dirs(dir: &Path, target: &Path, wanted: &[&str]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = extra_files(dir, target, wanted).iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
+    dirs.dedup();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 /// Picks the file to launch in an extracted multi-file ROM.
 pub fn launch_target(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let mut all = Vec::new();
@@ -103,7 +137,9 @@ pub fn launch_target(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
 
     for wanted in PRIORITY {
-        let mut hits = all.iter().filter(|p| ext(p) == *wanted);
+        // A playlist only for discs: RomM adds an .m3u to every folder it
+        // zips, listing whatever is inside (Switch files, updates, DLC).
+        let mut hits = all.iter().filter(|p| ext(p) == *wanted && (*wanted != "m3u" || lists_discs(p)));
         let pick = if LARGEST_WINS.contains(wanted) {
             // The file named as the base game, else the biggest (base games
             // are usually larger than their updates and DLC).
@@ -180,5 +216,36 @@ mod tests {
         assert_eq!(r("Game [DLC] Pack.nsp"), 2);
         assert_eq!(r("Game (Base).nsp"), 0);
         assert_eq!(r("Game - Extra Pack.nsp"), 1);
+    }
+
+    #[test]
+    fn romm_folder_with_update_and_dlc() {
+        let d = tree(
+            "lego",
+            &[
+                ("LEGO Horizon Adventures (v1.0.0).nsp", 50),
+                ("update/LEGO Horizon Adventures (v1.4.0).nsp", 80),
+                ("dlc/LEGO Horizon Adventures [DLC][010073C01AF35001].nsp", 1),
+                ("dlc/LEGO Horizon Adventures [DLC][010073C01AF35002].nsp", 1),
+                ("LEGO Horizon Adventures.m3u", 1),
+            ],
+        );
+        std::fs::write(d.join("LEGO Horizon Adventures.m3u"), "LEGO Horizon Adventures (v1.0.0).nsp
+update/LEGO Horizon Adventures (v1.4.0).nsp
+").unwrap();
+        let target = launch_target(&d, "LEGO").unwrap();
+        assert_eq!(target, d.join("LEGO Horizon Adventures (v1.0.0).nsp"));
+        let dirs = extra_dirs(&d, &target, &["nsp", "xci", "nsz", "xcz"]);
+        assert_eq!(dirs, vec![d.join("dlc"), d.join("update")]);
+        assert_eq!(switch_role(&d.join("update/Game.nsp")), 2);
+    }
+
+    #[test]
+    fn disc_playlist_is_still_used() {
+        let d = tree("discs", &[("G (Disc 1).cue", 1), ("G (Disc 2).cue", 1), ("G.m3u", 1)]);
+        std::fs::write(d.join("G.m3u"), "G (Disc 1).cue
+G (Disc 2).cue
+").unwrap();
+        assert_eq!(launch_target(&d, "G").unwrap(), d.join("G.m3u"));
     }
 }

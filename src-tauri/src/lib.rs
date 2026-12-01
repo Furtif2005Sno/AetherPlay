@@ -409,10 +409,57 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             shell::log(&app, &format!("clés Switch copiées dans {}", dir.display()));
         }
     }
-    // Switch: let Eden/Eglantine pick up updates/DLC shipped next to the base game.
-    if rom.multi && let Some(ini) = emu.config_ini(exe, &vars) {
-        emulators::register_external_content(&ini, &dest)
-            .map_err(|e| fail("launch-failed", format!("Configuration des mises à jour/DLC : {e}")))?;
+    // Updates/DLC shipped inside the game's folder (RomM: `update/`, `dlc/`).
+    if rom.multi
+        && let Some(mode) = extras::mode(&emu.id, !emu.config_ini.is_empty())
+    {
+        match mode {
+            // Switch / Switch 2: every folder holding them is external content.
+            extras::Mode::ExternalContent => {
+                if let Some(ini) = emu.config_ini(exe, &vars) {
+                    let mut dirs = vec![dest.clone()];
+                    dirs.extend(roms::extra_dirs(&dest, &target, &["nsp", "xci", "nsz", "xcz"]));
+                    dirs.dedup();
+                    for dir in &dirs {
+                        emulators::register_external_content(&ini, dir)
+                            .map_err(|e| fail("launch-failed", format!("Configuration des mises à jour/DLC : {e}")))?;
+                    }
+                }
+            }
+            // 3DS: the other .cia files are installed once.
+            extras::Mode::InstallCia => {
+                for cia in roms::extra_files(&dest, &target, &["cia"]) {
+                    let name = cia.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let size = std::fs::metadata(&cia).map(|m| m.len()).unwrap_or(0);
+                    if extras::installed(&dest, &name, size) {
+                        continue;
+                    }
+                    let (exe_s, f) = (exe.to_string(), cia.clone());
+                    match tauri::async_runtime::spawn_blocking(move || extras::install_cia(&exe_s, &f)).await {
+                        Ok(Ok(())) => {
+                            extras::mark_installed(&dest, &name, size);
+                            shell::log(&app, &format!("launch rom={rom_id}: {name} installé"));
+                        }
+                        Ok(Err(e)) => shell::log(&app, &format!("launch rom={rom_id}: {name} non installé ({e})")),
+                        Err(e) => shell::log(&app, &format!("launch rom={rom_id}: {name} non installé ({e})")),
+                    }
+                }
+            }
+            // Wii U: update/DLC titles copied into Cemu's mlc01.
+            extras::Mode::CemuMlc => {
+                let mlc = emu
+                    .save_dirs(exe, None, &vars, &cfg.save_dirs)
+                    .first()
+                    .and_then(|d| d.parent().and_then(std::path::Path::parent).map(PathBuf::from));
+                if let Some(mlc) = mlc
+                    && !extras::installed(&dest, "wiiu-titles", 0)
+                    && let Ok(ids) = extras::install_cemu(&dest, &mlc)
+                {
+                    extras::mark_installed(&dest, "wiiu-titles", 0);
+                    shell::log(&app, &format!("launch rom={rom_id}: titres Wii U copiés dans mlc01 : {}", ids.join(", ")));
+                }
+            }
+        }
     }
     // Eden/Eglantine: region Europe and French unless chosen in the emulator.
     if cfg.emu_europe_fr
