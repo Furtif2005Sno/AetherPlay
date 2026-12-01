@@ -398,6 +398,10 @@ const nativeLabel = computed(() => {
   if (state?.stage === "save") {
     return t("play.native-syncing-save");
   }
+  // AetherPlay: a folder game's archive being unpacked after the download.
+  if (state?.stage === "extract") {
+    return `Décompression… ${Math.round((state.progress ?? 0) * 100)} %`;
+  }
   // Same reasoning as the save: whether anything moves is the server's answer,
   // and a state is megabytes rather than the gigabytes a percentage is for.
   if (state?.stage === "state") {

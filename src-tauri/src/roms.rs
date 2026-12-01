@@ -62,12 +62,47 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-pub fn extract(zip_path: &Path, dest: &Path) -> Result<(), String> {
+/// Extracts `zip_path` into `dest`, calling `progress(done, total)` (bytes
+/// written, uncompressed size) along the way. Entries escaping `dest` are
+/// rejected.
+pub fn extract_with_progress(zip_path: &Path, dest: &Path, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+    use std::io::{Read, Write};
     let _ = std::fs::remove_dir_all(dest);
     std::fs::create_dir_all(dest).map_err(err)?;
     let file = std::fs::File::open(zip_path).map_err(err)?;
-    // `extract` rejects entries escaping `dest`.
-    zip::ZipArchive::new(file).map_err(err)?.extract(dest).map_err(err)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(err)?;
+    let mut total = 0u64;
+    for i in 0..archive.len() {
+        total += archive.by_index(i).map(|f| f.size()).unwrap_or(0);
+    }
+    let mut done = 0u64;
+    let mut buf = vec![0u8; 1 << 20];
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(err)?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(format!("Chemin refusé dans l'archive : {}", entry.name().unwrap_or_default()));
+        };
+        let out = dest.join(rel);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).map_err(err)?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).map_err(err)?;
+        }
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&out).map_err(err)?);
+        loop {
+            let n = entry.read(&mut buf).map_err(err)?;
+            if n == 0 {
+                break;
+            }
+            w.write_all(&buf[..n]).map_err(err)?;
+            done += n as u64;
+            progress(done, total);
+        }
+        w.flush().map_err(err)?;
+    }
+    progress(total, total);
     std::fs::write(dest.join(MARKER), b"").map_err(err)
 }
 
@@ -273,5 +308,28 @@ G (Disc 2).cue
         assert!(!has_file_extension("LEGOHorizon"));
         assert!(!has_file_extension("Game (v1.1.0)"));
         assert!(!has_file_extension("Super Mario Bros. 3"));
+    }
+
+    #[test]
+    fn extraction_reports_progress_to_the_total() {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("aep-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let zip_path = root.join("g.zip");
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        w.start_file("Game.nsp", opts).unwrap();
+        w.write_all(&vec![1u8; 3_000_000]).unwrap();
+        w.start_file("update/Game (v1.4.0).nsp", opts).unwrap();
+        w.write_all(&vec![2u8; 1_000]).unwrap();
+        w.finish().unwrap();
+        let mut seen = Vec::new();
+        extract_with_progress(&zip_path, &root.join("out"), |d, t| seen.push((d, t))).unwrap();
+        assert_eq!(seen.last(), Some(&(3_001_000, 3_001_000)));
+        assert!(seen.len() > 2);
+        assert!(root.join("out/update/Game (v1.4.0).nsp").is_file());
+        assert!(root.join("out").join(MARKER).is_file());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -27,7 +27,9 @@ const percent = computed(() => {
   const s = state.value;
   if (!s) return 0;
   if (s.status === "running") return 100;
-  if (step.value === 0) return Math.round((s.progress ?? 0) * 85);
+  // Download 0–75 %, unpacking (folder games) 75–85 %.
+  if (s.stage === "extract") return Math.round(75 + (s.progress ?? 0) * 10);
+  if (step.value === 0) return Math.round((s.progress ?? 0) * 75);
   return [85, 88, 93, 98][step.value] ?? 98;
 });
 
@@ -53,6 +55,9 @@ const mb = (b: number) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0);
 const detail = computed(() => {
   const s = state.value;
   if (!s || step.value !== 0 || s.received == null) return "";
+  if (s.stage === "extract") {
+    return s.total ? `${mb(s.received)} / ${mb(s.total)} Mo décompressés` : "";
+  }
   const speed = s.bytesPerSecond ?? rate.value;
   let out = s.total ? `${mb(s.received)} / ${mb(s.total)} Mo` : `${mb(s.received)} Mo`;
   if (speed > 0) {

@@ -62,6 +62,8 @@ export function stepLabel(state: LaunchState | null): string {
       return "Récupération du BIOS";
     case "emulator":
       return "Préparation de l'émulateur";
+    case "extract":
+      return state.file ? "Décompression d'une mise à jour / DLC" : "Décompression de l'archive";
     default:
       if (state.file && state.fileCount) {
         return `Mise à jour / DLC ${state.fileIndex ?? 1}/${state.fileCount}`;

@@ -99,8 +99,9 @@ export interface LaunchState {
    *  "emulator" covers both fetching a standalone emulator and the wait while
    *  the user installs it, which has no progress to report. "save" is the save
    *  pull, after the ROM is ready and before the emulator starts, and "state"
-   *  is the savestate restore, just before it does. */
-  stage?: "rom" | "core" | "emulator" | "firmware" | "save" | "state";
+   *  is the savestate restore, just before it does. AetherPlay: "extract" is
+   *  the downloaded archive being unpacked, with `progress`. */
+  stage?: "rom" | "core" | "emulator" | "firmware" | "save" | "state" | "extract";
   /** The core being installed, while stage is "core". */
   core?: string;
   /** The firmware file being fetched, while stage is "firmware". Its own field

@@ -274,7 +274,12 @@ fn sim_launch(app: AppHandle) {
             }
             launch_state(&app, id, json!({ "status": "downloading", "stage": "rom", "progress": i as f64 / 50.0,
                 "received": total * i / 50, "total": total }));
-            wait(700).await;
+            wait(250).await;
+        }
+        for i in 0..=20u64 {
+            launch_state(&app, id, json!({ "status": "downloading", "stage": "extract", "progress": i as f64 / 20.0,
+                "received": total * i / 20, "total": total }));
+            wait(600).await;
         }
         launch_state(&app, id, json!({ "status": "downloading", "stage": "save" }));
         wait(4000).await;
@@ -306,6 +311,30 @@ impl Drop for LaunchLock {
             LAUNCHING.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
+}
+
+/// Extracts a downloaded zip, reporting progress as the "extract" stage (the
+/// game folder, or an update/DLC folder when `file` is given).
+async fn extract_reporting(app: &AppHandle, rom_id: u64, zip: PathBuf, dir: PathBuf, file: Option<String>) -> Result<(), String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = 0u64;
+        roms::extract_with_progress(&zip, &dir, |done, total| {
+            if done - last >= 8 << 20 || done == total {
+                last = done;
+                let progress = if total > 0 { done as f64 / total as f64 } else { 0.0 };
+                let mut state = json!({ "status": "downloading", "stage": "extract", "progress": progress,
+                    "received": done, "total": total });
+                if let Some(f) = &file {
+                    state["file"] = json!(f);
+                }
+                launch_state(&app, rom_id, state);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r)
 }
 
 fn launch_state(app: &AppHandle, rom_id: u64, mut state: Value) {
@@ -374,10 +403,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     if multi && dest.is_file() {
         let zip = dest.with_file_name(format!("{}.download.zip", rom.fs_name));
         if roms::is_zip(&dest) && std::fs::rename(&dest, &zip).is_ok() {
-            let (z, d) = (zip.clone(), dest.clone());
-            let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&z, &d)).await;
+            let res = extract_reporting(&app, rom_id, zip.clone(), dest.clone(), None).await;
             let _ = std::fs::remove_file(&zip);
-            if let Err(e) = res.map_err(|e| e.to_string()).and_then(|r| r) {
+            if let Err(e) = res {
                 shell::log(&app, &format!("launch rom={rom_id}: ancienne copie illisible ({e}), retéléchargement"));
             }
         } else {
@@ -407,12 +435,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             .await
             .map_err(|e| fail("download-failed", e))?;
         if multi {
-            let (zip, dir) = (download_to.clone(), dest.clone());
-            let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&zip, &dir)).await;
+            let res = extract_reporting(&app, rom_id, download_to.clone(), dest.clone(), None).await;
             let _ = std::fs::remove_file(&download_to);
-            res.map_err(|e| e.to_string())
-                .and_then(|r| r)
-                .map_err(|e| fail("download-failed", format!("Extraction de la ROM : {e}")))?;
+            res.map_err(|e| fail("download-failed", format!("Extraction de la ROM : {e}")))?;
         }
     }
     let target = if multi { roms::launch_target(&dest, &rom.fs_name) } else { Ok(dest.clone()) }
@@ -536,10 +561,10 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                     .await
                     .map_err(|e| fail("download-failed", format!("Mise à jour/DLC {} : {e}", s.fs_name)))?;
                 if s.multi {
-                    let (zip, dir) = (download_to.clone(), file.clone());
-                    let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&zip, &dir)).await;
+                    let res =
+                        extract_reporting(&app, rom_id, download_to.clone(), file.clone(), Some(s.fs_name.clone())).await;
                     let _ = std::fs::remove_file(&download_to);
-                    if let Err(e) = res.map_err(|e| e.to_string()).and_then(|r| r) {
+                    if let Err(e) = res {
                         shell::log(&app, &format!("launch rom={rom_id}: extraction de {} : {e}", s.fs_name));
                         continue;
                     }
