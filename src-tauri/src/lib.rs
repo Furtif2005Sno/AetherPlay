@@ -367,7 +367,24 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
 
     // The ROM file, or for multi-file ROMs the folder they are extracted into.
     let dest = rom_path(&app, &rom).map_err(|e| fail("download-failed", e))?;
-    let cached = if rom.multi {
+    // A ROM that is a folder in RomM comes as a zip even when RomM does not
+    // flag it as multi-file: a name without a file extension is a folder.
+    let multi = rom.multi || !roms::has_file_extension(&rom.fs_name);
+    // An older download saved that zip as a plain file where the folder goes.
+    if multi && dest.is_file() {
+        let zip = dest.with_file_name(format!("{}.download.zip", rom.fs_name));
+        if roms::is_zip(&dest) && std::fs::rename(&dest, &zip).is_ok() {
+            let (z, d) = (zip.clone(), dest.clone());
+            let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&z, &d)).await;
+            let _ = std::fs::remove_file(&zip);
+            if let Err(e) = res.map_err(|e| e.to_string()).and_then(|r| r) {
+                shell::log(&app, &format!("launch rom={rom_id}: ancienne copie illisible ({e}), retéléchargement"));
+            }
+        } else {
+            let _ = std::fs::remove_file(&dest);
+        }
+    }
+    let cached = if multi {
         dest.join(roms::MARKER).exists()
     } else {
         std::fs::metadata(&dest).is_ok_and(|m| rom.fs_size_bytes == 0 || m.len() == rom.fs_size_bytes)
@@ -375,7 +392,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     if !cached {
         // Multi-file ROMs arrive as a zip, extracted below.
         let download_to =
-            if rom.multi { dest.with_file_name(format!("{}.download.zip", rom.fs_name)) } else { dest.clone() };
+            if multi { dest.with_file_name(format!("{}.download.zip", rom.fs_name)) } else { dest.clone() };
         let mut last = 0u64;
         client
             .download(&rom, &download_to, |done, total| {
@@ -389,7 +406,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             }, || cancelled(rom_id))
             .await
             .map_err(|e| fail("download-failed", e))?;
-        if rom.multi {
+        if multi {
             let (zip, dir) = (download_to.clone(), dest.clone());
             let res = tauri::async_runtime::spawn_blocking(move || roms::extract(&zip, &dir)).await;
             let _ = std::fs::remove_file(&download_to);
@@ -398,7 +415,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                 .map_err(|e| fail("download-failed", format!("Extraction de la ROM : {e}")))?;
         }
     }
-    let target = if rom.multi { roms::launch_target(&dest, &rom.fs_name) } else { Ok(dest.clone()) }
+    let target = if multi { roms::launch_target(&dest, &rom.fs_name) } else { Ok(dest.clone()) }
         .map_err(|e| fail("launch-failed", e))?;
 
     let vars = path_vars(&app).map_err(|e| fail("launch-failed", e))?;
@@ -410,7 +427,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         }
     }
     // Updates/DLC shipped inside the game's folder (RomM: `update/`, `dlc/`).
-    if rom.multi
+    if multi
         && let Some(mode) = extras::mode(&emu.id, !emu.config_ini.is_empty())
     {
         match mode {
@@ -679,7 +696,8 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         None => shell::log(&app, "manette : SDL3 introuvable, configuration inchangée"),
     }
     let save_dirs = emu.save_dirs(exe, Some(&target), &vars, &cfg.save_dirs);
-    shell::log(&app, &format!("launch rom={rom_id} ({}) : {} via {}, saves {:?}", rom.fs_name, rom.platform_slug, emu.name, save_dirs));
+    shell::log(&app, &format!("launch rom={rom_id} ({}) : {} via {}, fichier {} (dossier : {multi}), saves {:?}",
+        rom.fs_name, rom.platform_slug, emu.name, target.display(), save_dirs));
     let data_dir = app.path().app_local_data_dir().map_err(|e| fail("launch-failed", e.to_string()))?;
     let mut index = saves::Index::load(data_dir.join("saves-index.json"));
     // RetroArch keeps one `<rom stem>.srm` per game: RomM's other saves fit.

@@ -86,6 +86,22 @@ fn ext(p: &Path) -> String {
     p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase()
 }
 
+/// Whether `name` ends in a file extension (`Game.nsp`), unlike a folder name,
+/// even one with dots (`Game (v1.1.0)`, `Super Mario Bros. 3`).
+pub fn has_file_extension(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()) && e.chars().any(|c| c.is_ascii_alphabetic()))
+}
+
+/// Whether the file starts like a zip archive.
+pub fn is_zip(p: &Path) -> bool {
+    use std::io::Read;
+    let mut magic = [0u8; 4];
+    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && magic == [b'P', b'K', 3, 4]
+}
+
 /// Whether an .m3u lists disc images (a real multi-disc playlist).
 fn lists_discs(m3u: &Path) -> bool {
     const DISCS: &[&str] = &["cue", "chd", "gdi", "ccd", "mds", "iso", "cso", "bin", "img", "pbp", "rvz", "gcm"];
@@ -247,5 +263,15 @@ update/LEGO Horizon Adventures (v1.4.0).nsp
 G (Disc 2).cue
 ").unwrap();
         assert_eq!(launch_target(&d, "G").unwrap(), d.join("G.m3u"));
+    }
+
+    #[test]
+    fn folder_names_have_no_file_extension() {
+        assert!(has_file_extension("Game.nsp"));
+        assert!(has_file_extension("Game (Europe).iso"));
+        assert!(has_file_extension("game.7z"));
+        assert!(!has_file_extension("LEGOHorizon"));
+        assert!(!has_file_extension("Game (v1.1.0)"));
+        assert!(!has_file_extension("Super Mario Bros. 3"));
     }
 }
