@@ -325,6 +325,80 @@ fn conflict_sync(app: &AppHandle, rom_id: u64, sent: &saves::Sent) -> Value {
     }
 }
 
+/// Installs what an emulator needs from the console's Firmware / BIOS files
+/// in RomM, when it does not have it yet: the PS3 system (`.PUP`) for RPCS3,
+/// the decryption keys (`prod.keys`, `title.keys`) for Eden/Eglantine.
+async fn prepare_firmware(
+    app: &AppHandle,
+    client: &romm::Client,
+    rom: &romm::Rom,
+    emu: &emulators::Emulator,
+    exe: &str,
+    vars: &emulators::PathVars,
+    save_overrides: &HashMap<String, String>,
+) -> Result<(), String> {
+    let Some(save_dir) = emu.save_dirs(exe, None, vars, save_overrides).into_iter().next() else { return Ok(()) };
+    let rpcs3 = if emu.id == "rpcs3" { extras::rpcs3_root(&save_dir) } else { None };
+    let keys = if emu.config_ini.is_empty() { None } else { switch_keys::keys_dir(&save_dir) };
+    if rpcs3.as_deref().is_none_or(extras::rpcs3_has_firmware) && keys.as_deref().is_none_or(switch_keys::has_keys) {
+        return Ok(());
+    }
+    let files = client.firmware(rom.platform_id).await?;
+    let folder = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("firmware").join(&rom.platform_slug);
+    let fetch = |fw: romm::Firmware, as_name: String| {
+        let folder = folder.clone();
+        async move {
+            let file = folder.join(as_name);
+            if std::fs::metadata(&file).is_ok_and(|m| fw.file_size_bytes == 0 || m.len() == fw.file_size_bytes) {
+                return Ok::<PathBuf, String>(file);
+            }
+            let mut last = 0u64;
+            client
+                .download_firmware(&fw, &file, |done, total| {
+                    if done - last >= 1 << 20 || done == total {
+                        last = done;
+                        let progress = if total > 0 { done as f64 / total as f64 } else { 0.0 };
+                        launch_state(app, rom.id, json!({ "status": "downloading", "stage": "firmware",
+                            "firmware": fw.file_name, "progress": progress, "received": done, "total": total }));
+                    }
+                }, || cancelled(rom.id))
+                .await?;
+            Ok(file)
+        }
+    };
+    let named = |suffix: &str| files.iter().find(|f| f.file_name.to_lowercase().ends_with(suffix)).cloned();
+
+    if let Some(root) = rpcs3.filter(|r| !extras::rpcs3_has_firmware(r)) {
+        let Some(pup) = named(".pup") else {
+            return Err("RPCS3 n'a pas de firmware et aucun .PUP n'est dans Firmware / BIOS de la PS3 sur RomM".into());
+        };
+        let name = pup.file_name.clone();
+        let file = fetch(pup, name.clone()).await?;
+        launch_state(app, rom.id, json!({ "status": "downloading", "stage": "firmware", "firmware": name }));
+        let exe_s = exe.to_string();
+        tauri::async_runtime::spawn_blocking(move || extras::install_pup(&exe_s, &file))
+            .await
+            .map_err(|e| e.to_string())??;
+        if !extras::rpcs3_has_firmware(&root) {
+            return Err(format!("{name} installé mais le firmware n'apparaît pas dans {}", root.join("dev_flash").display()));
+        }
+        shell::log(app, &format!("firmware PS3 installé dans RPCS3 ({name})"));
+    }
+
+    if let Some(dir) = keys.filter(|d| !switch_keys::has_keys(d)) {
+        let Some(prod) = named("prod.keys") else {
+            return Err("pas de clés Switch : ajoute prod.keys dans Firmware / BIOS de la Switch sur RomM".into());
+        };
+        let prod_file = fetch(prod, "prod.keys".into()).await?;
+        if let Some(title) = named("title.keys") {
+            fetch(title, "title.keys".into()).await?;
+        }
+        switch_keys::import(&prod_file, std::slice::from_ref(&dir))?;
+        shell::log(app, &format!("clés Switch installées depuis RomM dans {}", dir.display()));
+    }
+    Ok(())
+}
+
 fn offline_rom_file(app: &AppHandle, rom_id: u64) -> Option<PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join("offline").join("roms").join(format!("{rom_id}.json")))
 }
@@ -554,6 +628,13 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         .map_err(|e| fail("launch-failed", e))?;
 
     let vars = path_vars(&app).map_err(|e| fail("launch-failed", e))?;
+    // Firmware and keys stored in RomM (Firmware / BIOS tab of the console):
+    // PS3 system for RPCS3, Switch keys for Eden/Eglantine, installed once.
+    if !offline
+        && let Err(e) = prepare_firmware(&app, &client, &rom, emu, exe, &vars, &cfg.save_dirs).await
+    {
+        shell::log(&app, &format!("launch rom={rom_id}: firmware : {e}"));
+    }
     // Switch: an emulator without decryption keys gets those of another one here.
     if !emu.config_ini.is_empty() {
         let dirs: Vec<PathBuf> = switch_key_dirs(&app).into_iter().map(|(_, _, d)| d).collect();

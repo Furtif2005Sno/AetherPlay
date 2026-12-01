@@ -45,28 +45,62 @@ pub fn mark_installed(extras: &Path, name: &str, size: u64) {
     let _ = std::fs::write(marker(extras, name, size), b"");
 }
 
-/// 3DS: installs `cia` into Azahar's NAND/SD (`azahar -i`). Its result goes
-/// to standard output when it is read, so no message box waits for a click.
-pub fn install_cia(exe: &str, cia: &Path) -> Result<(), String> {
+/// Runs the emulator with `args` about `file` (a Flatpak gets access to the
+/// file's folder) and waits for it, its output read (no message box waits).
+pub fn run_with_file(exe: &str, args: &[&str], file: &Path) -> Result<std::process::Output, String> {
     let mut cmd = match crate::emulators::flatpak_id(exe) {
         Some(id) => {
             let mut c = std::process::Command::new("flatpak");
             c.arg("run");
-            if let Some(dir) = cia.parent() {
+            if let Some(dir) = file.parent() {
                 c.arg(format!("--filesystem={}", dir.display()));
             }
             c.arg(id);
             c
         }
-        None => std::process::Command::new(crate::emulators::executable_path(exe)?),
+        None => {
+            let bin = crate::emulators::executable_path(exe)?;
+            let mut c = std::process::Command::new(&bin);
+            if let Some(dir) = bin.parent() {
+                c.current_dir(dir);
+            }
+            c
+        }
     };
-    let out = cmd
-        .arg("-i")
-        .arg(cia)
+    cmd.args(args)
+        .arg(file)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .output()
-        .map_err(err)?;
+        .map_err(err)
+}
+
+/// PS3: RPCS3 keeps its system in `<root>/dev_flash`, next to `dev_hdd0`
+/// (the save folder `<root>/dev_hdd0/home/…/savedata` gives the root).
+pub fn rpcs3_root(save_dir: &Path) -> Option<PathBuf> {
+    save_dir.ancestors().find(|p| p.file_name().is_some_and(|n| n == "dev_hdd0"))?.parent().map(Path::to_path_buf)
+}
+
+pub fn rpcs3_has_firmware(root: &Path) -> bool {
+    root.join("dev_flash").join("vsh").join("module").join("vsh.self").is_file()
+}
+
+/// Installs a PS3 system update (`PS3UPDAT.PUP`) into RPCS3, without its
+/// window (`--headless --installfw`): it installs and quits.
+pub fn install_pup(exe: &str, pup: &Path) -> Result<(), String> {
+    let out = run_with_file(exe, &["--headless", "--installfw"], pup)?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let text = String::from_utf8_lossy(&out.stderr);
+        Err(text.lines().last().unwrap_or("installation refusée").trim().to_string())
+    }
+}
+
+/// 3DS: installs `cia` into Azahar's NAND/SD (`azahar -i`). Its result goes
+/// to standard output when it is read, so no message box waits for a click.
+pub fn install_cia(exe: &str, cia: &Path) -> Result<(), String> {
+    let out = run_with_file(exe, &["-i"], cia)?;
     if out.status.success() {
         Ok(())
     } else {
@@ -169,5 +203,12 @@ mod tests {
         std::fs::write(base.join("meta/meta.xml"), "<title_id>000500001010EC00</title_id>").unwrap();
         assert!(install_cemu(&root.join("base"), &mlc).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rpcs3_root_from_save_folder() {
+        let save = Path::new("/home/deck/.config/rpcs3/dev_hdd0/home/00000001/savedata");
+        assert_eq!(rpcs3_root(save), Some(PathBuf::from("/home/deck/.config/rpcs3")));
+        assert_eq!(rpcs3_root(Path::new("/tmp/other")), None);
     }
 }

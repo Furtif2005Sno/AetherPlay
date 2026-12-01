@@ -37,6 +37,14 @@ pub struct Rom {
     pub sibling_roms: Vec<Sibling>,
 }
 
+#[derive(Deserialize, Clone)]
+pub struct Firmware {
+    pub id: u64,
+    pub file_name: String,
+    #[serde(default)]
+    pub file_size_bytes: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Sibling {
     pub id: u64,
@@ -233,17 +241,47 @@ impl Client {
         self.json(self.url(&["api", "roms", &id.to_string()])).await
     }
 
+    /// Firmware files RomM holds for a platform (BIOS, PS3 PUP, Switch keys…).
+    pub async fn firmware(&self, platform_id: u64) -> Result<Vec<Firmware>, String> {
+        let mut url = self.url(&["api", "firmware"]);
+        url.query_pairs_mut().append_pair("platform_id", &platform_id.to_string());
+        self.json(url).await
+    }
+
+    /// Streams a firmware file to `dest`.
+    pub async fn download_firmware(
+        &self,
+        fw: &Firmware,
+        dest: &Path,
+        progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let url = self.url(&["api", "firmware", &fw.id.to_string(), "content", &fw.file_name]);
+        self.stream_to(url, fw.file_size_bytes, dest, progress, cancelled).await
+    }
+
     /// Streams the ROM file to `dest`, calling `progress(done, total)` along the way.
     pub async fn download(
         &self,
         rom: &Rom,
         dest: &Path,
-        mut progress: impl FnMut(u64, u64),
+        progress: impl FnMut(u64, u64),
         cancelled: impl Fn() -> bool,
     ) -> Result<(), String> {
         let url = self.url(&["api", "roms", &rom.id.to_string(), "content", &rom.fs_name]);
+        self.stream_to(url, rom.fs_size_bytes, dest, progress, cancelled).await
+    }
+
+    async fn stream_to(
+        &self,
+        url: Url,
+        size_hint: u64,
+        dest: &Path,
+        mut progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
         let res = self.send(self.get(url)).await?;
-        let total = res.content_length().unwrap_or(rom.fs_size_bytes);
+        let total = res.content_length().unwrap_or(size_hint);
         if let Some(dir) = dest.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(err)?;
         }

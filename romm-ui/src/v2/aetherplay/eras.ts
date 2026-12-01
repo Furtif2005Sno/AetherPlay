@@ -59,7 +59,7 @@ export function stepLabel(state: LaunchState | null): string {
     case "core":
       return state.core ? `Installation du core ${state.core}` : "Vérification du core";
     case "firmware":
-      return "Récupération du BIOS";
+      return state.firmware ? `Firmware : ${state.firmware}` : "Récupération du firmware";
     case "emulator":
       return "Préparation de l'émulateur";
     case "extract":

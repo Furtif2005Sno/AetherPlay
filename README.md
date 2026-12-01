@@ -101,6 +101,14 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - Pendant la préparation (ROM, sauvegarde, core), une barre au style de l'époque de la console remplace le bouton Jouer : pixels Game Boy (8 bits), rayures SNES (16 bits), blocs façon XP (32/64 bits), vert brillant façon Windows 7 (années 2000), barre fine (récentes). Option « Barres de chargement rétro » dans Paramètres > AetherPlay > Affichage.
 - En naviguant ailleurs, la progression reste visible en haut à droite : clic pour revenir au jeu, croix pour annuler.
 
+## Firmware et clés depuis RomM
+
+Déposés dans l'onglet Firmware / BIOS de la console sur RomM, ils sont installés au premier lancement qui en a besoin :
+- PS3 : le `PS3UPDAT.PUP` est installé dans RPCS3 (`--installfw`, sans fenêtre) s'il n'a pas encore de firmware ;
+- Switch / Switch 2 : `prod.keys` (et `title.keys`) installés dans Eden / Eglantine s'ils n'ont pas de clés.
+
+Les clés ne sont jamais incluses dans AetherPlay : elles restent sur ton serveur.
+
 ## Hors ligne et sauvegardes
 
 - AetherPlay s'ouvre sans connexion au serveur (train, avion) : bibliothèque et pages de jeux telles qu'elles étaient à la dernière connexion, « Hors ligne » en haut à droite. Les jeux déjà téléchargés se lancent (fiche du jeu gardée dès que sa page a été ouverte en ligne ou qu'il a été lancé une fois).
