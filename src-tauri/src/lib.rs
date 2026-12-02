@@ -399,6 +399,25 @@ async fn prepare_firmware(
     Ok(())
 }
 
+/// Azahar's Qt settings: portable `user/config` next to the executable, else
+/// the per-user folder (a Flatpak's inside its sandbox).
+fn azahar_qt_config(exe: &str, vars: &emulators::PathVars) -> Option<PathBuf> {
+    if let Some(id) = emulators::flatpak_id(exe) {
+        return Some(vars.flatpak(id).config.join("azahar-emu").join("qt-config.ini"));
+    }
+    let portable = emulators::executable_path(exe).ok()?.parent()?.join("user");
+    if portable.is_dir() {
+        return Some(portable.join("config").join("qt-config.ini"));
+    }
+    Some(if cfg!(target_os = "linux") {
+        vars.config.join("azahar-emu").join("qt-config.ini")
+    } else if cfg!(target_os = "macos") {
+        vars.home.join("Library/Application Support/Azahar/config/qt-config.ini")
+    } else {
+        vars.appdata.join("Azahar").join("config").join("qt-config.ini")
+    })
+}
+
 fn offline_rom_file(app: &AppHandle, rom_id: u64) -> Option<PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join("offline").join("roms").join(format!("{rom_id}.json")))
 }
@@ -569,12 +588,32 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     {
         preferred.insert(rom.platform_slug.clone(), id.clone());
     }
+    // Joining: the same emulator family as the host's.
+    if let Some(netplay::Mode::Join(s)) = &remote {
+        let wanted = match s.kind.as_str() {
+            "retroarch" => Some("retroarch"),
+            "ppsspp" => Some("ppsspp"),
+            "flycast" => Some("flycast"),
+            "dolphin" => Some("dolphin"),
+            "azahar-room" => Some("azahar"),
+            _ => None,
+        };
+        if let Some(id) = wanted {
+            preferred.insert(rom.platform_slug.clone(), id.to_string());
+        }
+    }
     let (emu, exe) = emulators::resolve(&rom.platform_slug, &cfg.emulator_paths, &preferred)
         .ok_or_else(|| fail("no-emulator-configured", format!("Aucun émulateur configuré pour « {} »", rom.platform_slug)))?;
-    if remote.is_some() && emu.cores.is_empty() {
+    let net_kind = netplay::kind_for(&emu.id, emu.core(&rom.platform_slug).is_some(), !emu.config_ini.is_empty());
+    if remote.is_some() && net_kind.is_none() {
+        return Err(fail("launch-failed", format!("Pas de jeu à distance avec {} pour cette console.", emu.name)));
+    }
+    if let (Some(netplay::Mode::Join(s)), Some(k)) = (&remote, net_kind)
+        && k.id() != s.kind
+    {
         return Err(fail(
             "launch-failed",
-            format!("Le jeu à distance passe par RetroArch : pas disponible avec {} pour cette console.", emu.name),
+            format!("L'hôte joue avec un autre émulateur ({}) : installe-le pour rejoindre.", s.kind),
         ));
     }
 
@@ -999,18 +1038,39 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         }
     }
 
-    // Remote play: RetroArch netplay options (host through a relay, or join).
-    let (extra, room) = match &remote {
-        Some(mode) => netplay::arguments(mode, &netplay::config_dir(&data_dir)).map_err(|e| fail("launch-failed", e))?,
-        None => (Vec::new(), None),
+    // Remote play: what the emulator needs (RetroArch relay, PPSSPP ad hoc,
+    // Flycast GGPO, Dolphin netplay, multiplayer rooms).
+    let plan = match (&remote, net_kind) {
+        (Some(mode), Some(kind)) => {
+            let save_root = save_dirs.first().cloned();
+            let ppsspp_ini = (emu.id == "ppsspp")
+                .then(|| save_root.as_ref().and_then(|d| d.parent()).map(|psp| psp.join("SYSTEM").join("ppsspp.ini")))
+                .flatten();
+            let qt_config = if kind == netplay::Kind::AzaharRoom {
+                azahar_qt_config(exe, &vars)
+            } else {
+                emu.config_ini(exe, &vars)
+            };
+            let files = netplay::Files {
+                ppsspp_ini,
+                qt_config,
+                rom_dir: target.parent().map(PathBuf::from).unwrap_or_default(),
+                username: if cfg.username.is_empty() { "AetherPlay".into() } else { cfg.username.clone() },
+                game: rom.name.clone().unwrap_or_else(|| rom.fs_name.clone()),
+            };
+            netplay::plan(mode, kind, &netplay::config_dir(&data_dir), &files).map_err(|e| fail("launch-failed", e))?
+        }
+        _ => netplay::Plan::default(),
     };
-    let mut extra = extra;
+    let room = plan.room.clone();
+    let mut extra = plan.args.clone();
     extra.extend(emulators::split_args(&game.args));
     if !game.is_empty() {
         shell::log(&app, &format!("launch rom={rom_id} : réglages du jeu (plein écran {:?}, options {:?})", game.fullscreen, game.args));
     }
     let guest = matches!(remote, Some(netplay::Mode::Join(_)));
     if let Some(netplay::Mode::Join(s)) = &remote
+        && net_kind == Some(netplay::Kind::RetroArch)
         && let Err(e) = netplay::set_main_password(std::path::Path::new(exe), &s.password)
     {
         shell::log(&app, &format!("jeu à distance : mot de passe non écrit ({e})"));
@@ -1019,8 +1079,20 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     if cancelled(rom_id) {
         return Err(fail("download-failed", "Lancement annulé".into()));
     }
+    // Dolphin's netplay: its window, prefilled, instead of starting the game.
+    let replaced;
+    let run_emu = match &plan.replace {
+        Some(args) => {
+            let mut e = emu.clone();
+            e.args = args.clone();
+            e.fullscreen_args.clear();
+            replaced = e;
+            &replaced
+        }
+        None => emu,
+    };
     let mut child = emulators::command(
-        emu,
+        run_emu,
         exe,
         &rom.platform_slug,
         &target,
@@ -1054,9 +1126,31 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     relay::game_started(app.clone(), client.clone(), rom.id);
     if guest {
         shell::log(&app, &format!("jeu à distance rom={rom_id}: connexion à la partie de l'hôte"));
+        if let Some(hint) = &plan.hint {
+            let _ = app.emit("netplay", json!({ "romId": rom_id, "status": "assist", "message": hint }));
+        }
+    }
+    // Other emulators: the invitation goes out as soon as the game starts.
+    if let Some(mut session) = plan.invite.clone() {
+        if let Some(netplay::Mode::Host { to }) = &remote {
+            session.to = to.clone();
+        }
+        let (app3, client3, rom3, hint) = (app.clone(), client.clone(), rom.id, plan.hint.clone());
+        tauri::async_runtime::spawn(async move {
+            match netplay::publish(&client3, rom3, &session).await {
+                Ok(_) => {
+                    shell::log(&app3, &format!("jeu à distance rom={rom3}: invitation publiée ({}, adresses {:?})", session.kind, session.addresses));
+                    let _ = app3.emit("netplay", json!({ "romId": rom3, "status": "ready", "message": hint }));
+                }
+                Err(e) => {
+                    shell::log(&app3, &format!("jeu à distance rom={rom3}: {e}"));
+                    let _ = app3.emit("netplay", json!({ "romId": rom3, "status": "failed", "message": e }));
+                }
+            }
+        });
     }
     // Host: find the relay session, then invite through RomM.
-    let hosting = room.is_some();
+    let hosting = room.is_some() || plan.invite.is_some();
     let invited = match &remote {
         Some(netplay::Mode::Host { to }) => to.clone(),
         _ => Vec::new(),
@@ -1416,6 +1510,16 @@ async fn netplay_users(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 /// Remote plays other users of the server offer right now.
+/// Whether this console's emulator here can play remotely, and how
+/// (automatic, or a step in the emulator). None: no remote play.
+#[tauri::command]
+fn netplay_support(app: AppHandle, platform: String) -> Option<Value> {
+    let cfg = config::load(&app);
+    let (emu, _) = emulators::resolve(&platform, &cfg.emulator_paths, &cfg.platform_emulators)?;
+    let kind = netplay::kind_for(&emu.id, emu.core(&platform).is_some(), !emu.config_ini.is_empty())?;
+    Some(json!({ "kind": kind.id(), "automatic": kind.automatic(), "emulator": emu.name }))
+}
+
 #[tauri::command]
 async fn netplay_invites(app: AppHandle) -> Result<Vec<netplay::Invite>, String> {
     netplay::invites(&client(&app)?).await
@@ -1703,6 +1807,7 @@ pub fn run() {
             netplay_host,
             netplay_join,
             netplay_invites,
+            netplay_support,
             netplay_users
         ])
         .run(tauri::generate_context!())

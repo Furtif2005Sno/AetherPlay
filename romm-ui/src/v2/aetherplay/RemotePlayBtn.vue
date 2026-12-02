@@ -3,10 +3,33 @@
 // RetroArch starts as netplay host and the invitation goes through RomM
 // (see netplay.rs).
 import { RBtn } from "@v2/lib";
-import { computed, ref } from "vue";
-import { app, isAetherPlay } from "@/v2/aetherplay/api";
+import { computed, onMounted, ref } from "vue";
+import { app, isAetherPlay, type NetplaySupport } from "@/v2/aetherplay/api";
 
-const props = defineProps<{ rom: { id: number } }>();
+const props = defineProps<{ rom: { id: number; platform_slug?: string } }>();
+/** How this console plays remotely here (null: not possible). */
+const support = ref<NetplaySupport | null>(null);
+onMounted(async () => {
+  if (!isAetherPlay() || !props.rom.platform_slug) return;
+  support.value = await app.netplaySupport(props.rom.platform_slug).catch(() => null);
+});
+const how = computed(() => {
+  switch (support.value?.kind) {
+    case "retroarch":
+      return "Automatique : RetroArch passe par un relais, rien à ouvrir.";
+    case "ppsspp":
+      return "Automatique : PPSSPP passe par le serveur ad hoc socom.cc ; choisis ensuite le multijoueur local dans le jeu.";
+    case "flycast":
+      return "Automatique : connexion directe (même réseau, ou VPN comme NetBird ou Tailscale).";
+    case "dolphin":
+      return "Dolphin s'ouvre prêt : un clic sur Héberger dans sa fenêtre Netplay. Connexion directe (UPnP, même réseau ou VPN).";
+    case "yuzu-room":
+    case "azahar-room":
+      return "Un clic dans le menu Multijoueur de l'émulateur (déjà rempli). Connexion directe (même réseau ou VPN).";
+    default:
+      return "";
+  }
+});
 const open = ref(false);
 const users = ref<string[]>([]);
 /** RomM refused the user list (not an admin): names are typed instead. */
@@ -50,7 +73,7 @@ async function host() {
 </script>
 
 <template>
-  <div v-if="isAetherPlay()" class="aep-remote">
+  <div v-if="isAetherPlay() && support" class="aep-remote">
     <RBtn size="small" variant="outlined" prepend-icon="mdi-account-multiple-outline" @click="toggle">
       Jouer à distance
     </RBtn>
@@ -74,6 +97,7 @@ async function host() {
         }}
         Ils rejoignent depuis AetherPlay.
       </p>
+      <p v-if="how" class="aep-remote__hint">{{ support?.emulator }} : {{ how }}</p>
       <RBtn size="small" variant="flat" :loading="busy" @click="host">Lancer et inviter</RBtn>
     </div>
     <span v-if="error" class="aep-remote__error">{{ error }}</span>

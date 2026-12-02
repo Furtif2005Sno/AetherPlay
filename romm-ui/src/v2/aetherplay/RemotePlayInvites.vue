@@ -49,7 +49,8 @@ async function join(i: NetplayInvite) {
   try {
     await app.netplayJoin(i.rom_id, i.session);
     dismissed.value.add(key(i));
-    password.value = i.session.password;
+    // Only RetroArch may still ask for the password.
+    if ((i.session.kind ?? "retroarch") === "retroarch") password.value = i.session.password;
   } catch (e) {
     const err = e as { message?: string };
     error.value = err?.message ?? String(e);
@@ -63,7 +64,8 @@ onMounted(async () => {
   timer = setInterval(refresh, 15000);
   unlisten = await app.onNetplay((s) => {
     hosting.value = s;
-    if (s.status === "ready") setTimeout(() => (hosting.value = null), 15000);
+    // A step left in the emulator stays shown until read.
+    if (s.status === "ready" && !s.message) setTimeout(() => (hosting.value = null), 15000);
   });
 });
 onUnmounted(() => {
@@ -85,6 +87,10 @@ onUnmounted(() => {
       <span v-if="hosting.status === 'searching'">Partie à distance : création de l'invitation…</span>
       <span v-else-if="hosting.status === 'ready'">
         Invitation envoyée : les autres joueurs de ton serveur peuvent rejoindre depuis AetherPlay.
+        <template v-if="hosting.message"><br /><strong>{{ hosting.message }}</strong></template>
+      </span>
+      <span v-else-if="hosting.status === 'assist'">
+        Partie à distance : <strong>{{ hosting.message }}</strong>
       </span>
       <span v-else class="aep-invite__error">Partie à distance impossible : {{ hosting.message }}</span>
       <RBtn size="x-small" variant="text" @click="hosting = null">OK</RBtn>

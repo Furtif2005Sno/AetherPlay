@@ -94,7 +94,13 @@ Sur la page d'un jeu, **Jouer à distance** lance la partie en hôte dans RetroA
 - Pas de port à ouvrir : la partie passe par un serveur relais de RetroArch, protégée par un mot de passe aléatoire.
 - L'invitation est une note publique sur le jeu dans RomM, retirée à la fin de la partie.
 - La sauvegarde de l'invité n'est pas envoyée (elle contient la partie de l'hôte).
-- Pas disponible pour les émulateurs sans netplay (Switch, PS2…).
+- Selon l'émulateur :
+  - RetroArch (consoles rétro) : automatique, par un relais (rien à ouvrir) ;
+  - PPSSPP (PSP) : automatique, multijoueur ad hoc via le serveur socom.cc (choisir le mode local dans le jeu) ;
+  - Flycast (Dreamcast) : automatique, GGPO en connexion directe (même réseau ou VPN comme NetBird/Tailscale) ;
+  - Dolphin (GameCube/Wii) : Dolphin s'ouvre prêt (pseudo, adresse, jeu), un clic sur Héberger / Connecter dans sa fenêtre Netplay ; connexion directe (UPnP, même réseau ou VPN) ;
+  - Eden / Eglantine (Switch) et Azahar (3DS) : salon multijoueur prérempli, un clic dans le menu Multijoueur (Créer un salon / Connexion directe) ;
+  - pas de netplay : PCSX2, DuckStation, Cemu, melonDS, RPCS3, xemu.
 
 ## Lancement d'un jeu
 

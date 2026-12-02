@@ -20,6 +20,18 @@ export interface NetplaySession {
   password: string;
   retroarch: string;
   core: string;
+  /** retroarch, ppsspp, flycast, dolphin, yuzu-room, azahar-room. */
+  kind?: string;
+  addresses?: string[];
+  host?: string;
+}
+
+/** How this console's emulator plays remotely. */
+export interface NetplaySupport {
+  kind: string;
+  /** Everything happens without a click in the emulator. */
+  automatic: boolean;
+  emulator: string;
 }
 
 export interface NetplayInvite {
@@ -162,6 +174,7 @@ export const app = {
   netplayUsers: () => invoke<string[]>("netplay_users"),
   netplayJoin: (romId: number, session: NetplaySession) => invoke<unknown>("netplay_join", { romId, session }),
   netplayInvites: () => invoke<NetplayInvite[]>("netplay_invites"),
+  netplaySupport: (platform: string) => invoke<NetplaySupport | null>("netplay_support", { platform }),
   onNetplay: (handler: (s: { romId: number; status: string; message?: string }) => void) =>
     tauri().event.listen<{ romId: number; status: string; message?: string }>("netplay", (e) => handler(e.payload)),
   switchKeysStatus: () => invoke<{ id: string; name: string; keys: boolean; dir: string }[]>("switch_keys_status"),
