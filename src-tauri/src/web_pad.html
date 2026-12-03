@@ -61,7 +61,7 @@
   }
   #bar.wide { max-width: 94%; }
   #bar > * { pointer-events: auto; }
-  #player { font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #8b5cf6; }
+  #player { white-space: nowrap; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #8b5cf6; }
   #title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; pointer-events: none; }
   #warn { color: #ffa94d; font-size: 11px; pointer-events: none; }
   .tb {
@@ -342,6 +342,7 @@ function onText(m) {
       showPad(); toast("Connecté à " + (m.server || "AetherPlay"));
       break;
     case "player": S.player = m.n || 0; refreshBar(); break;
+    case "name": S.fun = m.n || ""; S.off = !!m.off; refreshBar(); break;
     case "virtual": case "route":
       if ("ok" in m) S.wifiInput = !!m.ok; refreshBar(); break;
     case "game":
@@ -388,10 +389,11 @@ $("go").addEventListener("click", () => {
 $("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("go").click(); });
 
 function refreshBar() {
-  $("player").textContent = S.player > 0 ? "J" + S.player : "—";
-  $("player").style.background = css(S.layout.accent);
+  $("player").textContent = S.off ? "Désactivée" + (S.fun ? " · " + S.fun : "")
+    : (S.player > 0 ? "J" + S.player : "—") + (S.fun ? " · " + S.fun : "");
+  $("player").style.background = S.off ? "#555" : css(S.layout.accent);
   $("title").textContent = S.game ? S.game.name : S.layout.title;
-  $("warn").classList.toggle("hidden", S.wifiInput);
+  $("warn").classList.toggle("hidden", S.wifiInput || S.off);
   document.querySelectorAll(".nrm").forEach((e) => e.classList.toggle("hidden", S.editing));
   document.querySelectorAll(".edt").forEach((e) => e.classList.toggle("hidden", !S.editing));
   $("bQuit").classList.toggle("hidden", S.editing || !S.game);

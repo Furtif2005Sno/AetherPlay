@@ -4,6 +4,7 @@ import UIKit
 
 @main
 struct AetherPlayApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
@@ -58,11 +59,39 @@ final class AppModel: ObservableObject {
 struct RootView: View {
     @ObservedObject var model: AppModel
 
+    private var connected: Bool {
+        if case .connected = model.link.status { return true }
+        return false
+    }
+
     var body: some View {
-        if case .connected = model.link.status {
-            PadScreen(model: model)
-        } else {
-            ConnectView(model: model)
+        Group {
+            if connected {
+                PadScreen(model: model)
+            } else {
+                ConnectView(model: model)
+            }
         }
+        // Upright to connect, sideways once the controller shows.
+        .onAppear { Orientation.lock(landscape: connected) }
+        .onChange(of: connected) { Orientation.lock(landscape: $0) }
+    }
+}
+
+/// Orientations allowed right now (portrait to connect, landscape to play).
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .portrait
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.mask
+    }
+}
+
+enum Orientation {
+    static func lock(landscape: Bool) {
+        AppDelegate.mask = landscape ? .landscape : .portrait
+        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0 is UIWindowScene }) as? UIWindowScene else { return }
+        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: AppDelegate.mask)) { _ in }
     }
 }

@@ -35,6 +35,40 @@ pub struct Rom {
     /// and for Switch dumps often the update and DLC files).
     #[serde(default)]
     pub sibling_roms: Vec<Sibling>,
+    /// Checked after a resumed download (single-file ROMs).
+    #[serde(default)]
+    pub sha1_hash: Option<String>,
+    /// Folder of a multi-file ROM in the library ("roms/switch/Game").
+    #[serde(default)]
+    pub full_path: String,
+    /// Files of a multi-file ROM, downloaded one by one (resumable, unlike
+    /// the zip RomM builds on the fly, which differs between requests).
+    #[serde(default)]
+    pub files: Vec<RomFile>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct RomFile {
+    pub id: u64,
+    pub file_name: String,
+    #[serde(default)]
+    pub full_path: String,
+    #[serde(default)]
+    pub file_size_bytes: u64,
+    #[serde(default)]
+    pub sha1_hash: Option<String>,
+}
+
+impl Rom {
+    /// Where a file goes inside the game's folder (its path under the
+    /// ROM's folder; never outside it).
+    pub fn file_rel(&self, f: &RomFile) -> std::path::PathBuf {
+        let prefix = format!("{}/", self.full_path.trim_end_matches('/'));
+        let rel = f.full_path.strip_prefix(&prefix).unwrap_or(&f.file_name);
+        rel.split('/')
+            .filter(|c| !c.is_empty() && *c != "." && *c != "..")
+            .collect()
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -74,6 +108,58 @@ pub struct SaveUpload<'a> {
     pub core: Option<&'a str>,
     pub slot: &'a str,
     pub file_name: &'a str,
+}
+
+/// What a running download should do next.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stop {
+    Go,
+    Pause,
+    Cancel,
+}
+
+/// No data for this long: the connection is taken as lost.
+const STALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub const PAUSED: &str = "Téléchargement en pause";
+pub const CANCELLED: &str = "Téléchargement annulé";
+
+/// Runs `fut`, giving up when `stop()` asks to (pause / cancel, checked every
+/// 200 ms, so a silent server does not block them) or after `limit`.
+enum Wait<T> {
+    Done(T),
+    Stopped(Stop),
+    TimedOut,
+}
+
+async fn wait_or_stop<T>(fut: impl std::future::Future<Output = T>, stop: &impl Fn() -> Stop, limit: std::time::Duration) -> Wait<T> {
+    tokio::pin!(fut);
+    let start = std::time::Instant::now();
+    loop {
+        match stop() {
+            Stop::Go => {}
+            s => return Wait::Stopped(s),
+        }
+        if start.elapsed() >= limit {
+            return Wait::TimedOut;
+        }
+        if let Ok(v) = tokio::time::timeout(std::time::Duration::from_millis(200), &mut fut).await {
+            return Wait::Done(v);
+        }
+    }
+}
+
+/// Unfinished download of `dest`: `name.ext.part`, and its `.part.json`.
+pub fn part_path(dest: &Path) -> std::path::PathBuf {
+    let mut s = dest.as_os_str().to_owned();
+    s.push(".part");
+    s.into()
+}
+
+pub fn part_meta(dest: &Path) -> std::path::PathBuf {
+    let mut s = dest.as_os_str().to_owned();
+    s.push(".part.json");
+    s.into()
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -277,32 +363,206 @@ impl Client {
         url: Url,
         size_hint: u64,
         dest: &Path,
-        mut progress: impl FnMut(u64, u64),
+        progress: impl FnMut(u64, u64),
         cancelled: impl Fn() -> bool,
     ) -> Result<(), String> {
-        let res = self.send(self.get(url)).await?;
-        let total = res.content_length().unwrap_or(size_hint);
+        let stop = || if cancelled() { Stop::Cancel } else { Stop::Go };
+        self.stream_resumable(url, size_hint, dest, progress, |_| {}, stop).await.map(|_| ())
+    }
+
+    /// Streams the ROM file to `dest` like `download`, resuming a `.part`
+    /// left by a pause or a lost connection. Returns whether it resumed.
+    pub async fn download_resumable(
+        &self,
+        rom: &Rom,
+        dest: &Path,
+        progress: impl FnMut(u64, u64),
+        verifying: impl FnMut(bool),
+        stop: impl Fn() -> Stop,
+    ) -> Result<bool, String> {
+        let url = self.url(&["api", "roms", &rom.id.to_string(), "content", &rom.fs_name]);
+        self.stream_resumable(url, rom.fs_size_bytes, dest, progress, verifying, stop).await
+    }
+
+    /// One file of a multi-file ROM, like `download_resumable`.
+    pub async fn download_file_resumable(
+        &self,
+        rom: &Rom,
+        file: &RomFile,
+        dest: &Path,
+        progress: impl FnMut(u64, u64),
+        verifying: impl FnMut(bool),
+        stop: impl Fn() -> Stop,
+    ) -> Result<bool, String> {
+        let mut url = self.url(&["api", "roms", &rom.id.to_string(), "content", &file.file_name]);
+        url.query_pairs_mut().append_pair("file_ids", &file.id.to_string());
+        self.stream_resumable(url, file.file_size_bytes, dest, progress, verifying, stop).await
+    }
+
+    /// Resume: the last `OVERLAP` bytes already on disk are fetched again and
+    /// compared (integrity check: same file on the server, nothing corrupted
+    /// at the cut); any difference restarts from zero. Pausing or a network
+    /// error keeps the `.part` (and its `.part.json`); cancelling deletes it.
+    async fn stream_resumable(
+        &self,
+        url: Url,
+        size_hint: u64,
+        dest: &Path,
+        mut progress: impl FnMut(u64, u64),
+        mut verifying: impl FnMut(bool),
+        stop: impl Fn() -> Stop,
+    ) -> Result<bool, String> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        const OVERLAP: u64 = 256 * 1024;
         if let Some(dir) = dest.parent() {
             tokio::fs::create_dir_all(dir).await.map_err(err)?;
         }
-        let tmp = dest.with_extension("part");
-        let mut file = tokio::fs::File::create(&tmp).await.map_err(err)?;
-        let mut stream = res.bytes_stream();
-        let mut done = 0u64;
-        while let Some(chunk) = stream.next().await {
-            if cancelled() {
-                drop(file);
-                let _ = tokio::fs::remove_file(&tmp).await;
-                return Err("Téléchargement annulé".into());
+        let (tmp, meta) = (part_path(dest), part_meta(dest));
+        let have = match tokio::fs::read(&meta).await {
+            Ok(b) if serde_json::from_slice::<serde_json::Value>(&b).ok().and_then(|v| v["url"].as_str().map(String::from)).as_deref() == Some(url.as_str()) => {
+                tokio::fs::metadata(&tmp).await.map(|m| m.len()).unwrap_or(0)
             }
-            let chunk = chunk.map_err(err)?;
-            file.write_all(&chunk).await.map_err(err)?;
-            done += chunk.len() as u64;
-            progress(done, total);
+            _ => 0,
+        };
+        if have > OVERLAP {
+            let start = have - OVERLAP;
+            let req = self.get(url.clone()).header(reqwest::header::RANGE, format!("bytes={start}-"));
+            // Some servers never answer a resume of a zip they build on the
+            // fly (multi-file ROMs): after a while, start again from zero.
+            verifying(true);
+            let res = match wait_or_stop(self.send(req), &stop, std::time::Duration::from_secs(45)).await {
+                Wait::Done(r) => Some(r?),
+                Wait::Stopped(Stop::Cancel) => {
+                    let _ = tokio::fs::remove_file(&tmp).await;
+                    let _ = tokio::fs::remove_file(&meta).await;
+                    return Err(CANCELLED.into());
+                }
+                Wait::Stopped(_) => return Err(PAUSED.into()),
+                Wait::TimedOut => None,
+            };
+            verifying(false);
+            if let Some(res) = res.filter(|r| r.status() == reqwest::StatusCode::PARTIAL_CONTENT) {
+                verifying(true);
+                let total = start + res.content_length().unwrap_or(0);
+                let mut on_disk = vec![0u8; OVERLAP as usize];
+                let mut f = tokio::fs::OpenOptions::new().read(true).write(true).open(&tmp).await.map_err(err)?;
+                f.seek(std::io::SeekFrom::Start(start)).await.map_err(err)?;
+                f.read_exact(&mut on_disk).await.map_err(err)?;
+                // Compare the overlap as it streams in; keep what comes after.
+                let mut stream = res.bytes_stream();
+                let mut got: Vec<u8> = Vec::with_capacity(OVERLAP as usize);
+                let mut rest: Vec<u8> = Vec::new();
+                while (got.len() as u64) < OVERLAP {
+                    let next = match wait_or_stop(stream.next(), &stop, STALL).await {
+                        Wait::Done(n) => n,
+                        Wait::Stopped(Stop::Cancel) => {
+                            drop(f);
+                            let _ = tokio::fs::remove_file(&tmp).await;
+                            let _ = tokio::fs::remove_file(&meta).await;
+                            return Err(CANCELLED.into());
+                        }
+                        Wait::Stopped(_) => return Err(PAUSED.into()),
+                        Wait::TimedOut => return Err("Le serveur ne répond plus".into()),
+                    };
+                    match next {
+                        Some(Ok(c)) => {
+                            let need = OVERLAP as usize - got.len();
+                            let take = need.min(c.len());
+                            got.extend_from_slice(&c[..take]);
+                            rest.extend_from_slice(&c[take..]);
+                        }
+                        Some(Err(e)) => return Err(err(e)),
+                        None => break,
+                    }
+                }
+                verifying(false);
+                if got == on_disk && total > have {
+                    f.set_len(have).await.map_err(err)?;
+                    f.seek(std::io::SeekFrom::Start(have)).await.map_err(err)?;
+                    f.write_all(&rest).await.map_err(err)?;
+                    let done = have + rest.len() as u64;
+                    progress(done, total);
+                    return self.finish_stream(stream, f, done, total, true, &tmp, &meta, dest, progress, stop, true).await;
+                }
+            }
+        }
+        let res = self.send(self.get(url.clone())).await?;
+        let exact = res.content_length().is_some();
+        let total = res.content_length().unwrap_or(size_hint);
+        let file = tokio::fs::File::create(&tmp).await.map_err(err)?;
+        let _ = tokio::fs::write(&meta, serde_json::json!({ "url": url.as_str(), "total": total }).to_string()).await;
+        self.finish_stream(res.bytes_stream(), file, 0, total, exact, &tmp, &meta, dest, progress, stop, false).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_stream(
+        &self,
+        mut stream: impl futures_util::Stream<Item = reqwest::Result<impl AsRef<[u8]>>> + Unpin,
+        mut file: tokio::fs::File,
+        mut done: u64,
+        total: u64,
+        exact: bool,
+        tmp: &Path,
+        meta: &Path,
+        dest: &Path,
+        mut progress: impl FnMut(u64, u64),
+        stop: impl Fn() -> Stop,
+        resumed: bool,
+    ) -> Result<bool, String> {
+        loop {
+            match stop() {
+                Stop::Go => {}
+                Stop::Pause => {
+                    let _ = file.flush().await;
+                    return Err(PAUSED.into());
+                }
+                Stop::Cancel => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(tmp).await;
+                    let _ = tokio::fs::remove_file(meta).await;
+                    return Err(CANCELLED.into());
+                }
+            }
+            let next = match wait_or_stop(stream.next(), &stop, STALL).await {
+                Wait::Done(n) => n,
+                Wait::Stopped(Stop::Cancel) => {
+                    drop(file);
+                    let _ = tokio::fs::remove_file(tmp).await;
+                    let _ = tokio::fs::remove_file(meta).await;
+                    return Err(CANCELLED.into());
+                }
+                Wait::Stopped(_) => {
+                    let _ = file.flush().await;
+                    return Err(PAUSED.into());
+                }
+                Wait::TimedOut => {
+                    let _ = file.flush().await;
+                    return Err("Le serveur ne répond plus : le téléchargement reprendra où il s'est arrêté".into());
+                }
+            };
+            match next {
+                Some(Ok(chunk)) => {
+                    let chunk = chunk.as_ref();
+                    file.write_all(chunk).await.map_err(err)?;
+                    done += chunk.len() as u64;
+                    progress(done, total);
+                }
+                Some(Err(e)) => {
+                    // Lost connection: the `.part` stays for the next try.
+                    let _ = file.flush().await;
+                    return Err(format!("Connexion perdue ({e}) : le téléchargement reprendra où il s'est arrêté"));
+                }
+                None => break,
+            }
         }
         file.flush().await.map_err(err)?;
         drop(file);
-        tokio::fs::rename(&tmp, dest).await.map_err(err)
+        if exact && done != total {
+            return Err(format!("Fichier incomplet ({done} / {total} octets) : le téléchargement reprendra"));
+        }
+        tokio::fs::rename(tmp, dest).await.map_err(err)?;
+        let _ = tokio::fs::remove_file(meta).await;
+        Ok(resumed)
     }
 
     pub async fn saves(&self, rom_id: u64) -> Result<Vec<Save>, String> {

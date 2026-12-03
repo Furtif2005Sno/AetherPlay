@@ -56,6 +56,12 @@ class Link {
     /** RetroTogether: this phone's player number (1, 2, 3…), 0 until known. */
     private val _player = MutableStateFlow(0)
     val player: StateFlow<Int> = _player
+    /** Name AetherPlay gives this phone ("Manette Pizza"…), empty until told. */
+    private val _padName = MutableStateFlow("")
+    val padName: StateFlow<String> = _padName
+    /** Turned off in AetherPlay: the games do not get this phone. */
+    private val _padOff = MutableStateFlow(false)
+    val padOff: StateFlow<Boolean> = _padOff
     /** Token issued at pairing; persisted by the caller. */
     private val _token = MutableStateFlow<String?>(null)
     val token: StateFlow<String?> = _token
@@ -121,6 +127,10 @@ class Link {
             "idle" -> _game.value = null
             "virtual" -> _wifiInput.value = msg.optBoolean("ok", false)
             "player" -> _player.value = msg.optInt("n", 0)
+            "name" -> {
+                _padName.value = msg.optString("n")
+                _padOff.value = msg.optBoolean("off", false)
+            }
             "route" -> _useBluetooth.value = msg.optBoolean("bluetooth", true)
             "screen" -> if (msg.optBoolean("on")) {
                 _screen.value = msg.optInt("w", 256) to msg.optInt("h", 192)
@@ -163,6 +173,8 @@ class Link {
         _screen.value = null
         _frame.value = null
         _player.value = 0
+        _padName.value = ""
+        _padOff.value = false
         _status.value = Status.Disconnected
     }
 

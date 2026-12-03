@@ -1,0 +1,138 @@
+// Update / patch-notes window (v0.8.21 update pop-up, with the notes):
+// "Mise à jour disponible" (Plus tard / Installer et redémarrer), the
+// "Nouveautés" shown once after an update, and the full changelog.
+import { Theme } from "theme.slint";
+
+export component NotesDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> intro;
+    in property <string> body;
+    in property <[string]> buttons;
+    in property <int> fidx;
+    in property <float> progress: -1;   // 0..1 while installing
+    in property <string> error;
+    in property <length> scroll;
+    callback clicked(int);
+    callback wheel(float);
+    callback metrics(float, float);
+
+    background: #000000c0;
+    opacity: 0;
+    init => { self.opacity = 1; card.shown = true; }
+    animate opacity { duration: 180ms; }
+    TouchArea {
+        scroll-event(e) => {
+            root.wheel(e.delta-y / 1px);
+            accept
+        }
+    }
+    card := Rectangle {
+        in-out property <bool> shown;
+        transform-scale: shown ? 1.0 : 0.94;
+        animate transform-scale { duration: 220ms; easing: ease-out; }
+        width: min(720px, root.width - 80px);
+        height: min(root.height - 120px, 140px + col-h + 96px);
+        property <length> col-h: max(60px, min(fl.content-height, 420px));
+        border-radius: 22px;
+        background: #11111bf7;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 60px;
+        drop-shadow-color: #000000e0;
+        clip: true;
+        TouchArea {
+            scroll-event(e) => {
+                root.wheel(e.delta-y / 1px);
+                accept
+            }
+        }
+        // Brand stripe
+        Rectangle { y: 0; height: 4px; background: Theme.brand; }
+        VerticalLayout {
+            x: 32px;
+            y: 28px;
+            width: parent.width - 64px;
+            spacing: 8px;
+            Text { text: root.title; color: Theme.text; font-size: 23px; font-weight: 800; wrap: word-wrap; }
+            if root.intro != "": Text { text: root.intro; color: Theme.text-dim; font-size: 15px; wrap: word-wrap; }
+        }
+        fl := Flickable {
+            x: 32px;
+            y: 112px;
+            width: parent.width - 64px;
+            height: parent.height - 112px - 96px;
+            interactive: false;
+            content-width: self.width;
+            content-height: tx.preferred-height + 8px;
+            content-y: -min(root.scroll, max(0px, self.content-height - self.height));
+            animate content-y { duration: 180ms; easing: ease-out; }
+            property <float> ch: self.content-height / 1px;
+            property <float> vh: self.height / 1px;
+            changed ch => { root.metrics(self.ch, self.vh); }
+            changed vh => { root.metrics(self.ch, self.vh); }
+            init => { root.metrics(self.ch, self.vh); }
+            tx := Text {
+                width: parent.width - 8px;
+                text: root.body;
+                color: Theme.text-dim;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+        }
+        // Bottom: progress or error, then the buttons.
+        Rectangle {
+            y: parent.height - 96px;
+            height: 96px;
+            background: #0b0b14;
+            Rectangle { y: 0; height: 1px; background: Theme.border; }
+            if root.progress >= 0: Rectangle {
+                x: 32px;
+                y: 20px;
+                width: parent.width - 64px;
+                height: 8px;
+                border-radius: 4px;
+                background: #ffffff14;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0, 1);
+                    border-radius: 4px;
+                    background: Theme.brand;
+                    animate width { duration: 250ms; }
+                }
+            }
+            if root.error != "": Text {
+                x: 32px;
+                y: 12px;
+                width: parent.width - 64px;
+                text: root.error;
+                color: Theme.red;
+                font-size: 13px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                x: parent.width - self.preferred-width - 28px;
+                width: self.preferred-width;
+                y: 40px;
+                height: 44px;
+                spacing: 12px;
+                for b[i] in root.buttons: Rectangle {
+                    property <bool> primary: i == root.buttons.length - 1 && root.buttons.length > 1;
+                    property <bool> f: root.fidx == i;
+                    width: bt.preferred-width + 40px;
+                    border-radius: 22px;
+                    background: primary ? (ta.has-hover || f ? #9a4cf5 : Theme.violet) : (ta.has-hover || f ? #ffffff1c : Theme.elevated);
+                    border-width: f ? 2px : 1px;
+                    border-color: f ? white : primary ? Theme.violet : Theme.border-strong;
+                    transform-scale: ta.pressed ? 0.95 : f ? 1.05 : 1.0;
+                    animate background, border-color { duration: 150ms; }
+                    animate transform-scale { duration: 160ms; easing: ease-out; }
+                    bt := Text { text: b; color: white; font-size: 15px; font-weight: 700; }
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.clicked(i); }
+                    }
+                }
+            }
+        }
+    }
+}

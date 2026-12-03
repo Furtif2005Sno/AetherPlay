@@ -1,0 +1,35 @@
+# Notes de version AetherPlay
+
+Chaque version commence par une ligne « ## x.y.z ». La section de la version
+installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
+et toutes restent lisibles dans Réglages > À propos et mises à jour.
+
+## 1.0.0
+
+Nouvelle interface native, pensée d'abord pour la manette.
+
+- Interface entièrement réécrite : plus rapide, plus légère, fluide sur les consoles portables (ROG Ally, Steam Deck).
+- Accueil : Continuer à jouer, Plateformes et Récemment ajoutés, avec la jaquette du jeu en fond.
+- Transition animée en ouvrant une console : son icône rejoint l'en-tête.
+- Page du jeu reprise de la 0.8.21 : jaquette, région, langues, statut, note, difficulté et marque-page, puis les onglets Aperçu, Fichiers, Media, Notes, Sauvegardes et Métadonnées.
+- Télécharger un jeu à l'avance depuis sa page : l'anneau se remplit autour du bouton, pause et reprise sans recommencer (même après une coupure ou un changement de connexion, avec vérification d'intégrité), puis une croix pour le supprimer de l'appareil.
+- Suivi des téléchargements en haut à droite pendant la navigation, et pastille sur les jaquettes : bleue si le jeu est sur l'appareil, en pointillés sinon.
+- Bulles d'aide au survol des boutons ronds ; « En cours » a maintenant une icône d'horloge.
+- LB / RB changent d'onglet sur la page du jeu, LT / RT passent au jeu précédent ou suivant.
+- Barres de progression du lancement dans le style de l'époque de la console (option : remplissage du bouton Jouer).
+- Réglages refaits : lancement, affichage, manette, manettes et joueurs, émulateurs, émulateur par console, clés Switch, stockage local, serveur et diagnostic.
+- Manettes et joueurs : téléphones Android, manette web par QR code (affiché à la demande) et ordre des joueurs.
+- Chaque manette a un surnom rigolo (« Panda Ninja », « Turbo Patate »…), affiché dans les réglages et sur la manette du téléphone ; « Autre nom » en donne un autre.
+- Une manette peut être désactivée : elle n'apparaît plus du tout dans les jeux (pas de joueur, rien dans l'émulateur).
+- RetroArch : AetherPlay fixe les joueurs (une manette par joueur dans l'ordre choisi), fini les manettes fusionnées, fantômes ou celle de la console portable prise par erreur. Option pour revenir au choix de RetroArch.
+- Notifications de sauvegarde : envoyée sur RomM, récupérée depuis RomM, conflit ou échec de synchronisation, avec le nom du jeu.
+- Notifications : icône et couleur par type (invitation, sauvegarde, téléchargement, erreur…) et liste en menu déroulant sous la cloche.
+- Premier lancement : bienvenue, connexion à RomM (adresse, compte, mot de passe gardé dans le trousseau), choix et installation des émulateurs.
+- Réglages > Compte : changer de serveur ou de compte, se déconnecter.
+- Clavier virtuel à la manette pour écrire (connexion) ; au clavier et à la souris, il ne s'affiche pas.
+- Apps Android et iOS : nouveau logo et style de la v1, surnom de la manette affiché (et « Désactivée » si elle est coupée dans AetherPlay).
+- Apps Android et iOS : ouverture en portrait, passage en paysage seulement quand la manette s'affiche.
+- App Android : un seul mode de connexion à la fois, Wi-Fi ou Bluetooth, au choix en haut de l'écran (fini les touches envoyées deux fois).
+- Jouer à distance et invitations, notifications du serveur RomM (cloche en haut à droite).
+- Mises à jour avec leurs notes de version, et cette fenêtre de nouveautés après chaque mise à jour.
+- Les collections sont retirées ; les statistiques restent discrètes à côté des plateformes.

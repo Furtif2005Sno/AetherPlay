@@ -39,6 +39,16 @@ pub struct Config {
     /// Controller names in the player order chosen in the settings (J1 first).
     #[serde(default)]
     pub pad_order: Vec<String>,
+    /// Fun names of the controllers, by key (see pads.rs).
+    #[serde(default)]
+    pub pad_names: HashMap<String, String>,
+    /// Controllers turned off (keys): no player in games.
+    #[serde(default)]
+    pub disabled_pads: Vec<String>,
+    /// RetroArch: AetherPlay sets the players itself (SDL driver, one port
+    /// per controller in the player order); off: RetroArch's own choice.
+    #[serde(default = "default_true")]
+    pub retroarch_players: bool,
     /// Web controller page served to phone browsers (port 47820).
     #[serde(default = "default_true")]
     pub web_pad: bool,
@@ -106,6 +116,9 @@ impl Default for Config {
             romm_device_id: None,
             player_overrides: HashMap::new(),
             pad_order: Vec::new(),
+            pad_names: HashMap::new(),
+            disabled_pads: Vec::new(),
+            retroarch_players: true,
             web_pad: true,
             app_fullscreen: false,
             ui_scale: 0.0,

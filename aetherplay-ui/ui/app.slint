@@ -1,0 +1,847 @@
+// AetherPlay v1 prototype window (docs/V1_PLAN.md section 5).
+// Navigation and focus are decided in Rust (src/nav.rs): this file only
+// draws the state it is given and reports keys / clicks.
+import { Theme } from "theme.slint";
+import { RetroBar } from "retro.slint";
+import { DlItem, DlTrack } from "downloads.slint";
+import { Tile, KbKey, Hint, Background, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
+import { SRow, SettingsView, Picker } from "settings.slint";
+import { NotesDialog } from "notes.slint";
+import { NotifRow, NotifMenu } from "notifs.slint";
+import { LoginView, SetupEmu } from "login.slint";
+import { GamePage, GameView, LaunchView, GChip, GGroup, GKV, GFile } from "game.slint";
+
+export { Theme, SRow, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem }
+
+
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+// A horizontal row whose scroll follows the focused card.
+component Row inherits Rectangle {
+    in property <string> title;
+    in property <[Tile]> items;
+    in property <bool> active;
+    in property <int> fidx;
+    in property <bool> platforms;
+    in property <string> empty-text: "Rien pour l'instant";
+    in property <string> extra;
+    in property <length> scroll;
+    callback clicked(int);
+    callback hovered(int);
+    property <length> cell: platforms ? 176px : 166px;
+    // Room for the focused card's zoom + halo (not cropped at the bottom).
+    height: platforms ? 256px : 326px;
+    HorizontalLayout {
+        x: 56px;
+        y: 8px;
+        height: 28px;
+        spacing: 14px;
+        alignment: start;
+        SectionTitle { text: root.title; opacity: root.active ? 1 : 0.75; vertical-alignment: center; }
+        if root.extra != "": Text { text: root.extra; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
+    }
+    Flickable {
+        y: 44px;
+        height: parent.height - 44px;
+        interactive: false;
+        content-width: root.items.length * root.cell + 112px;
+        // Scroll decided in Rust: it only moves when the focus would leave
+        // the screen, so a resting mouse never makes it jump.
+        content-x: -root.scroll;
+        animate content-x { duration: 180ms; easing: ease-out; }
+        for t[i] in root.items: Rectangle {
+            x: 56px + i * root.cell;
+            y: 14px;
+            width: root.cell - 16px;
+            height: parent.height - 14px;
+            if root.platforms: PlatformTile {
+                tile: t;
+                focused: root.active && i == root.fidx;
+                clicked => { root.clicked(i); }
+                hovered => { root.hovered(i); }
+            }
+            if !root.platforms: CoverCard {
+                tile: t;
+                focused: root.active && i == root.fidx;
+                clicked => { root.clicked(i); }
+                hovered => { root.hovered(i); }
+            }
+        }
+    }
+    if root.items.length == 0 && root.empty-text != "": Text {
+        x: 56px;
+        y: 70px;
+        text: root.empty-text;
+        color: Theme.text-muted;
+        font-size: 14px;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "AetherPlay";
+    icon: @image-url("assets/icon.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 800px;
+    min-height: 500px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+
+    // ---- state pushed by Rust ----
+    in property <int> screen: 0;          // 0 home, 1 platforms, 2 platform, 3 game
+    in property <int> zone: 1;            // 0 top bar, 1 content
+    in property <int> tab-focus: 0;       // focused tab in the top bar
+    in property <int> current-tab: 0;     // 0 Accueil, 1 Plateformes, 2 Recherche
+    in property <string> search-query;
+    in property <[KbKey]> kb-keys;
+    in property <int> kb-focus: 0;
+    in property <int> search-part: 0;     // 0 keyboard, 1 results
+    in property <[Tile]> search-results;
+    in property <int> search-focus: 0;
+    in property <bool> searching;
+    in property <string> stats-line;
+    in property <length> scroll-home;
+    in property <length> scroll-cont;
+    in property <length> scroll-plats-row;
+    in property <length> scroll-recent;
+    in property <length> scroll-plat-grid;
+    in property <length> scroll-games;
+    in property <length> scroll-search;
+    in property <string> clock: "00:00";
+    in property <string> date: "";
+    in property <bool> online: true;
+    in property <int> pad-count: 0;
+    in property <int> pad-battery: -1;
+    in property <bool> pad-charging;
+    in property <int> sys-battery: -1;
+    in property <bool> sys-charging;
+    in property <bool> fullscreen;
+    in property <string> user-initial: "?";
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> status: "";      // loading / error line
+    in property <[Hint]> hints;
+
+    in property <[Tile]> continue-row;
+    in property <[Tile]> platforms-row;
+    in property <[Tile]> recent-row;
+    in property <int> home-row: 0;
+    in property <[int]> home-focus: [0, 0, 0];
+
+    in property <[Tile]> platform-grid;
+    in property <int> platform-focus: 0;
+
+    in property <string> plat-title;
+    in property <string> plat-sub;
+    in property <image> plat-icon;
+    in property <[Tile]> games;           // visible window only (virtualized)
+    in property <int> games-total: 0;
+    in property <int> games-focus: 0;
+
+    in property <int> game-focus: 0;      // 0 Jouer, 1 Télécharger (v1), 2 Retour
+
+    in property <LaunchView> launch;
+    in property <bool> show-stats;
+    in property <image> bg-a;
+    in property <image> bg-b;
+    in property <int> bg-active;
+    in property <bool> bg-on;
+    in property <string> stats;
+
+    in property <[string]> set-sections;
+    in property <int> set-section;
+    in property <int> set-part;
+    in property <[SRow]> set-rows;
+    in property <int> set-row;
+    in property <int> set-btn;
+    in property <bool> set-moving;
+    in property <length> set-scroll;
+    in property <string> set-notice;
+    in property <string> set-error;
+    in property <string> set-desc;
+    in property <image> set-qr;
+    in property <bool> picker-open;
+    in property <string> picker-title;
+    in property <[string]> picker-items;
+    in property <int> picker-focus;
+    in property <bool> notif-open;
+    in property <bool> login-open;
+    in property <string> login-server;
+    in property <string> login-user;
+    in property <string> login-pass;
+    in property <int> login-focus;
+    in property <bool> login-busy;
+    in property <string> login-error;
+    in property <bool> login-can-cancel;
+    in property <bool> login-kb;
+    in property <[KbKey]> login-kb-keys;
+    in property <int> login-kb-focus;
+    in property <int> login-step;
+    in property <[SetupEmu]> login-emus;
+    in property <int> login-emu-focus;
+    in property <length> login-emu-scroll;
+    in property <bool> login-installing;
+    in property <int> login-emu-todo;
+    out property <length> login-emu-view: max(120px, min(420px, root.height - 340px));
+    in property <[NotifRow]> notif-rows;
+    in property <length> picker-scroll;
+    in property <[ToastView]> toasts;
+    in property <[DlItem]> dl-items;
+    in property <int> gp-dl-state;
+    in property <float> gp-dl-progress;
+    in property <string> gp-dl-text;
+    callback dl-open(int);
+    callback dl-toggle(int);
+    callback dl-cancel(int);
+    in property <int> unread;
+    in property <GameView> game-view;
+    in property <int> gp-row;
+    in property <int> gp-tab;
+    in property <int> gp-item;
+    in property <length> gp-scroll;
+    in property <int> morph-phase;        // 0 idle, 1 flying, 2 landing
+    in property <image> morph-image;
+
+    // ---- read by Rust (layout-dependent navigation) ----
+    out property <int> plat-cols: max(1, floor((self.width - 112px) / 176px));
+    out property <int> game-cols: max(1, floor((self.width - 112px) / 166px));
+    out property <int> game-rows-visible: max(1, floor((self.height - 300px) / 270px));
+    out property <length> settings-view-height: self.height - 80px - 92px - 250px;
+
+    callback key(string) -> bool;
+    callback tab-clicked(int);
+    callback tile-clicked(int, int);      // zone id, index
+    callback gp-clicked(int, int);
+    callback gp-tab-clicked(int);
+    callback gp-item-clicked(int);
+    callback gp-item-hovered(int);
+    callback gp-nav(int);
+    callback gp-metrics(float, float);
+    callback wheel(float, float);
+    callback tile-hovered(int, int);
+    callback key-hovered(int);
+    callback gp-hovered(int, int);
+    callback key-clicked(int);
+    callback fullscreen-clicked();
+    callback settings-clicked();
+    callback bell-clicked();
+    callback set-section-clicked(int);
+    callback set-row-clicked(int, int);
+    callback set-row-hovered(int, int);
+    in property <bool> notes-open;
+    in property <string> notes-title;
+    in property <string> notes-intro;
+    in property <string> notes-body;
+    in property <[string]> notes-buttons;
+    in property <int> notes-focus;
+    in property <float> notes-progress: -1;
+    in property <string> notes-error;
+    in property <length> notes-scroll;
+    callback notes-clicked(int);
+    callback notes-wheel(float);
+    callback notes-metrics(float, float);
+    callback picker-clicked(int);
+    callback login-field-clicked(int);
+    callback login-key-clicked(int);
+    callback login-submit();
+    callback login-cancel();
+    callback setup-start();
+    callback setup-toggle(int);
+    callback setup-install();
+    callback setup-finish();
+    callback picker-hovered(int);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text) { return accept; }
+            reject
+        }
+    }
+
+    Background { art-a: root.bg-a; art-b: root.bg-b; art-active: root.bg-active; art-on: root.bg-on; }
+
+    // ---------------- content ----------------
+    Rectangle {
+        y: 80px;
+        height: parent.height - 80px;
+        clip: true;
+      TouchArea {
+        scroll-event(e) => {
+            root.wheel(e.delta-y / 1px, e.delta-x / 1px);
+            accept
+        }
+
+        // Home
+        if root.screen == 0: Flickable {
+            interactive: false;
+            content-height: 326px + 256px + 326px + 60px;
+            // Scroll only as much as needed to show the focused row whole.
+            // Scroll decided in Rust (follows the controller/keyboard only;
+            // the mouse wheel scrolls by hand).
+            content-y: -root.scroll-home;
+            animate content-y { duration: 200ms; easing: ease-out; }
+            VerticalLayout {
+                alignment: start;
+                Row {
+                    title: "Continuer à jouer";
+                    items: root.continue-row;
+                    active: root.zone == 1 && root.home-row == 0;
+                    fidx: root.home-focus[0];
+                    clicked(i) => { root.tile-clicked(0, i); }
+                    hovered(i) => { root.tile-hovered(0, i); }
+                    scroll: root.scroll-cont;
+                }
+                Row {
+                    title: "Plateformes";
+                    extra: root.stats-line;
+                    items: root.platforms-row;
+                    platforms: true;
+                    active: root.zone == 1 && root.home-row == 1;
+                    fidx: root.home-focus[1];
+                    clicked(i) => { root.tile-clicked(1, i); }
+                    hovered(i) => { root.tile-hovered(1, i); }
+                    scroll: root.scroll-plats-row;
+                }
+                Row {
+                    title: "Récemment ajoutés";
+                    items: root.recent-row;
+                    active: root.zone == 1 && root.home-row == 2;
+                    fidx: root.home-focus[2];
+                    clicked(i) => { root.tile-clicked(2, i); }
+                    hovered(i) => { root.tile-hovered(2, i); }
+                    scroll: root.scroll-recent;
+                }
+            }
+        }
+
+        // Platforms grid (a few dozen tiles: no virtualization needed)
+        if root.screen == 1: Flickable {
+            interactive: false;
+            property <int> rows: ceil(root.platform-grid.length / root.plat-cols);
+            property <int> frow: floor(root.platform-focus / root.plat-cols);
+            content-height: 60px + self.rows * 196px + 40px;
+            content-y: -root.scroll-plat-grid;
+            animate content-y { duration: 200ms; easing: ease-out; }
+            HorizontalLayout {
+                x: 56px; y: 8px; height: 28px; spacing: 14px; alignment: start;
+                SectionTitle { text: "Plateformes"; vertical-alignment: center; }
+                Text { text: root.stats-line; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
+            }
+            for t[i] in root.platform-grid: PlatformTile {
+                x: 56px + mod(i, root.plat-cols) * 176px;
+                y: 60px + floor(i / root.plat-cols) * 196px;
+                tile: t;
+                focused: root.zone == 1 && i == root.platform-focus;
+                clicked => { root.tile-clicked(3, i); }
+                hovered => { root.tile-hovered(3, i); }
+            }
+        }
+
+        // One platform: header + virtualized game grid
+        if root.screen == 2: Rectangle {
+            opacity: 0;
+            init => { self.opacity = 1; }
+            animate opacity { duration: 320ms; easing: ease-out; }
+            HorizontalLayout {
+                x: 56px;
+                y: 4px;
+                height: 72px;
+                spacing: 16px;
+                alignment: start;
+                Image {
+                    source: root.plat-icon; width: 64px; height: 64px; image-fit: contain;
+                    // The flying icon lands here, then this one takes over.
+                    opacity: root.morph-phase == 1 ? 0 : 1;
+                    animate opacity { duration: 160ms; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: root.plat-title; color: Theme.text; font-size: 26px; font-weight: 800; }
+                    Text { text: root.plat-sub; color: Theme.text-muted; font-size: 14px; }
+                }
+            }
+            Flickable {
+                y: 84px;
+                height: parent.height - 84px;
+                interactive: false;
+                property <int> rows: ceil(root.games-total / root.game-cols);
+                property <int> frow: floor(root.games-focus / root.game-cols);
+                content-height: self.rows * 270px + 40px;
+                content-y: -root.scroll-games;
+                animate content-y { duration: 180ms; easing: ease-out; }
+                for t in root.games: CoverCard {
+                    x: 56px + mod(t.index, root.game-cols) * 166px;
+                    y: 16px + floor(t.index / root.game-cols) * 270px;
+                    tile: t;
+                    focused: root.zone == 1 && t.index == root.games-focus;
+                    clicked => { root.tile-clicked(4, t.index); }
+                    hovered => { root.tile-hovered(4, t.index); }
+                }
+            }
+            if root.games-total == 0: Text {
+                x: 56px; y: 120px;
+                text: root.status == "" ? "Aucun jeu" : root.status;
+                color: Theme.text-muted; font-size: 15px;
+            }
+        }
+
+
+        // Search: field + results; the on-screen keyboard floats over them in
+        // a card while it has the focus (A on the field / Up from results).
+        if root.screen == 4: Rectangle {
+            Rectangle {
+                x: 56px;
+                y: 6px;
+                width: min(parent.width - 112px, 760px);
+                height: 52px;
+                border-radius: 26px;
+                background: Theme.elevated;
+                border-width: 1px;
+                border-color: root.search-part == 0 ? Theme.border-strong : Theme.border;
+                Text {
+                    x: 24px;
+                    text: root.search-query == "" ? "Rechercher un jeu…" : root.search-query + (root.search-part == 0 ? "▏" : "");
+                    color: root.search-query == "" ? Theme.text-muted : Theme.text;
+                    font-size: 18px;
+                    vertical-alignment: center;
+                }
+                if root.searching: Text { x: parent.width - 120px; text: "Recherche…"; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
+            }
+            Row {
+                y: 72px;
+                title: root.search-query == "" ? "" : (root.search-results.length == 0 && !root.searching ? "Aucun résultat" : "Résultats");
+                items: root.search-results;
+                active: root.zone == 1 && root.search-part == 1;
+                fidx: root.search-focus;
+                empty-text: "";
+                clicked(i) => { root.tile-clicked(5, i); }
+                hovered(i) => { root.tile-hovered(5, i); }
+                scroll: root.scroll-search;
+            }
+            // Keyboard card (smoky glass), centred at the bottom.
+            kb := Rectangle {
+                property <length> cell: 58px;
+                width: 10 * self.cell + 28px;
+                height: 5 * 52px + 28px;
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 76px;
+                opacity: root.search-part == 0 ? 1 : 0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 160ms; }
+                border-radius: 20px;
+                background: #0d0d16f2;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                drop-shadow-blur: 48px;
+                drop-shadow-color: #000000d0;
+                for k[i] in root.kb-keys: Rectangle {
+                    property <bool> foc: root.zone == 1 && root.search-part == 0 && i == root.kb-focus;
+                    x: 14px + k.col * kb.cell;
+                    y: 14px + k.row * 52px;
+                    width: k.w * kb.cell - 6px;
+                    height: 46px;
+                    border-radius: 10px;
+                    background: foc ? Theme.surface : Theme.elevated;
+                    border-width: 1px;
+                    border-color: foc ? Theme.border-strong : Theme.border;
+                    if foc: Rectangle {
+                        x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+                        border-radius: 13px;
+                        background: Theme.brand-diag;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-color: #8833EF55;
+                        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 10px; background: #1a1a24; }
+                    }
+                    Text { text: k.label; color: Theme.text; font-size: k.w > 1 ? 15px : 18px; font-weight: 600; }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.key-clicked(i); }
+                        changed has-hover => { if self.has-hover { root.key-hovered(i); } }
+                    }
+                }
+            }
+        }
+
+        // Settings
+        if root.screen == 5: SettingsView {
+            width: parent.width;
+            height: parent.height;
+            sections: root.set-sections;
+            section: root.set-section;
+            part: root.set-part;
+            active: root.zone == 1;
+            rows: root.set-rows;
+            cur-row: root.set-row;
+            btn: root.set-btn;
+            moving: root.set-moving;
+            scroll: root.set-scroll;
+            notice: root.set-notice;
+            error: root.set-error;
+            desc: root.set-desc;
+            qr: root.set-qr;
+            section-clicked(i) => { root.set-section-clicked(i); }
+            row-clicked(r, b) => { root.set-row-clicked(r, b); }
+            row-hovered(r, b) => { root.set-row-hovered(r, b); }
+        }
+
+        // Game page (v0.8.21 layout, ui/game.slint)
+        if root.screen == 3: GamePage {
+            width: parent.width;
+            height: parent.height;
+            view: root.game-view;
+            launch: root.launch;
+            active: root.zone == 1;
+            prow: root.gp-row;
+            fidx: root.game-focus;
+            tab: root.gp-tab;
+            item: root.gp-item;
+            scroll: root.gp-scroll;
+            dl-state: root.gp-dl-state;
+            dl-progress: root.gp-dl-progress;
+            dl-text: root.gp-dl-text;
+            clicked(r, i) => { root.gp-clicked(r, i); }
+            hovered(r, i) => { root.gp-hovered(r, i); }
+            tab-clicked(i) => { root.gp-tab-clicked(i); }
+            item-clicked(i) => { root.gp-item-clicked(i); }
+            item-hovered(i) => { root.gp-item-hovered(i); }
+            nav(d) => { root.gp-nav(d); }
+            metrics(c, v) => { root.gp-metrics(c, v); }
+        }
+    }
+
+    }
+    // ---------------- top bar ----------------
+    Rectangle {
+        y: 0;
+        height: 80px;
+        // "Frosted" fade: opaque under the bar, melting into the content.
+        Rectangle {
+            y: 0;
+            height: 112px;
+            background: @linear-gradient(180deg, #07070ff0 0%, #07070fd9 55%, #07070f99 75%, #07070f00 100%);
+        }
+        // Responsive: logo left, tabs centred, status right; extras hide as
+        // the window narrows so nothing is ever cut off.
+        property <bool> wide: root.width >= 1150px;
+        property <bool> medium: root.width >= 940px;
+        property <length> tab-w: self.medium ? 140px : 104px;
+        HorizontalLayout {
+            x: 28px;
+            width: self.preferred-width;
+            height: 80px;
+            spacing: 12px;
+            Image { source: @image-url("assets/logo.svg"); width: 44px; height: 44px; y: 18px; }
+            if root.width >= 940px: HorizontalLayout {
+                spacing: 0px;
+                Text { text: "Aether"; color: white; font-size: 22px; font-weight: 800; vertical-alignment: center; }
+                Text { text: "Play"; font-size: 22px; font-weight: 800; vertical-alignment: center; color: Theme.brand; }
+            }
+            if root.width >= 1150px: VerticalLayout {
+                alignment: center;
+                padding-left: 10px;
+                Text { text: root.clock; color: Theme.text; font-size: 17px; font-weight: 700; }
+                Text { text: root.date; color: Theme.text-muted; font-size: 11px; }
+            }
+        }
+        // Centered tabs, LB / RB switch them (v0.8.21 slider look).
+        HorizontalLayout {
+            x: (parent.width - self.width) / 2;
+            width: self.preferred-width;
+            height: 80px;
+            spacing: 10px;
+            if root.width >= 940px: Glyph { button: "LB"; y: 28px; opacity: 0.6; }
+            Rectangle {
+                y: 18px;
+                height: 44px;
+                width: 3 * tab-w + 8px;
+                border-radius: 22px;
+                background: Theme.elevated;
+                border-width: 1px;
+                border-color: Theme.border;
+                for name[i] in ["Accueil", "Plateformes", "Recherche"]: Rectangle {
+                    x: 4px + i * tab-w;
+                    y: 4px;
+                    width: tab-w;
+                    height: 36px;
+                    border-radius: 18px;
+                    property <bool> current: i == root.current-tab;
+                    property <bool> foc: root.zone == 0 && root.tab-focus == i;
+                    background: current ? #ffffff : (foc ? Theme.surface : tab-ta.has-hover ? #ffffff12 : transparent);
+                    animate background { duration: Theme.focus-time; }
+                    // Focus halo: the violet -> orange fade.
+                    if foc: Rectangle {
+                        x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
+                        border-radius: 21px;
+                        background: Theme.brand-diag;
+                        drop-shadow-blur: 16px;
+                        drop-shadow-color: #8833EF66;
+                        Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: 18px;
+                            background: current ? #ffffff : #17171f; }
+                    }
+                    Text { text: name; color: current ? #111117 : Theme.text-dim; font-size: tab-w > 120px ? 15px : 13px; font-weight: current ? 700 : 500; }
+                    tab-ta := TouchArea { mouse-cursor: pointer; clicked => { root.tab-clicked(i); } }
+                }
+            }
+            if root.width >= 940px: Glyph { button: "RB"; y: 28px; opacity: 0.6; }
+        }
+        HorizontalLayout {
+            x: parent.width - self.width - 28px;
+            width: self.preferred-width;
+            height: 80px;
+            spacing: 14px;
+            // Controllers (count + lowest battery), server link, system battery.
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                opacity: root.pad-count > 0 ? 1 : 0.4;
+                PadIcon { y: (parent.height - self.height) / 2; }
+                if root.pad-count > 1: Text { text: root.pad-count; color: Theme.text-dim; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                if root.pad-battery >= 0: BatteryIcon { level: root.pad-battery; charging: root.pad-charging; y: (parent.height - self.height) / 2; }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: center;
+                LinkIcon { on: root.online; y: (parent.height - self.height) / 2; }
+                if !root.online && root.width >= 940px: Text { text: "Hors ligne"; color: Theme.red; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+            }
+            if root.sys-battery >= 0: HorizontalLayout {
+                spacing: 5px;
+                alignment: center;
+                BatteryIcon { level: root.sys-battery; charging: root.sys-charging; y: (parent.height - self.height) / 2; }
+                if root.width >= 940px: Text { text: root.sys-battery + " %"; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; }
+            }
+            bell-box := Rectangle {
+                width: 34px;
+                Rectangle {
+                    width: 34px; height: 34px; border-radius: 17px;
+                    background: bell-ta.has-hover ? #ffffff14 : transparent;
+                    animate background { duration: 150ms; }
+                    border-width: root.zone == 0 && root.tab-focus == 3 ? 2px : 0;
+                    border-color: Theme.violet;
+                    drop-shadow-blur: root.zone == 0 && root.tab-focus == 3 ? 14px : 0;
+                    drop-shadow-color: #8833EF88;
+                }
+                BellIcon {
+                    opacity: bell-ta.has-hover || root.unread > 0 ? 1 : 0.85;
+                    transform-rotation: bell-ta.has-hover ? -14deg : 0deg;
+                    animate transform-rotation { duration: 260ms; easing: ease-out; }
+                }
+                if root.unread > 0: Rectangle {
+                    x: parent.width - 14px;
+                    y: (parent.height - 34px) / 2 - 2px;
+                    width: max(16px, n.preferred-width + 8px);
+                    height: 16px;
+                    border-radius: 8px;
+                    background: Theme.orange;
+                    n := Text { text: root.unread > 9 ? "9+" : root.unread; color: white; font-size: 10px; font-weight: 800; }
+                }
+                bell-ta := TouchArea { mouse-cursor: pointer; clicked => { root.bell-clicked(); } }
+            }
+            Rectangle {
+                width: 34px;
+                Rectangle {
+                    width: 34px; height: 34px; border-radius: 17px;
+                    background: gear-ta.has-hover || root.screen == 5 ? #ffffff14 : transparent;
+                    animate background { duration: 150ms; }
+                    // Controller / keyboard focus: the brand halo.
+                    border-width: root.zone == 0 && root.tab-focus == 4 ? 2px : 0;
+                    border-color: Theme.violet;
+                    drop-shadow-blur: root.zone == 0 && root.tab-focus == 4 ? 14px : 0;
+                    drop-shadow-color: #8833EF88;
+                }
+                GearIcon {
+                    opacity: root.screen == 5 || gear-ta.has-hover ? 1 : 0.85;
+                    transform-rotation: gear-ta.has-hover ? 60deg : 0deg;
+                    animate transform-rotation { duration: 400ms; easing: ease-out; }
+                }
+                gear-ta := TouchArea { mouse-cursor: pointer; clicked => { root.settings-clicked(); } }
+            }
+            Rectangle {
+                width: 34px;
+                Rectangle {
+                    width: 34px; height: 34px; border-radius: 17px;
+                    background: fs-ta.has-hover ? #ffffff14 : transparent;
+                    animate background { duration: 150ms; }
+                }
+                FullscreenIcon {
+                    on: root.fullscreen;
+                    transform-scale: fs-ta.has-hover ? 1.15 : 1.0;
+                    animate transform-scale { duration: 180ms; easing: ease-out; }
+                }
+                fs-ta := TouchArea { mouse-cursor: pointer; clicked => { root.fullscreen-clicked(); } }
+            }
+        }
+    }
+
+    // Launch tracker (top right) while browsing elsewhere.
+    if root.launch.active && root.screen != 3: Rectangle {
+        x: parent.width - self.width - 24px;
+        y: 88px;
+        width: 340px;
+        height: 78px;
+        border-radius: 14px;
+        background: #101018f2;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #00000090;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            Text { text: root.launch.title; color: Theme.text; font-size: 13px; font-weight: 700; overflow: elide; }
+            Text {
+                text: root.launch.error != "" ? root.launch.error : root.launch.label;
+                color: root.launch.error != "" ? Theme.red : Theme.text-dim;
+                font-size: 12px; overflow: elide;
+            }
+            if root.launch.error == "" && !root.launch.running: RetroBar {
+                era: Theme.retro ? root.launch.era : 4;
+                progress: root.launch.progress;
+                indeterminate: root.launch.indeterminate;
+            }
+        }
+    }
+
+    if root.status != "" && root.screen != 2: Text {
+        x: 56px;
+        y: parent.height - 80px;
+        text: root.status;
+        color: Theme.text-muted;
+        font-size: 13px;
+    }
+
+    // Toasts, top right (under the launch tracker when there is one), after
+    // the downloads in progress (v0.8.21 tracker: click opens the game).
+    VerticalLayout {
+        x: parent.width - 360px - 24px;
+        y: 88px + (root.launch.active && root.screen != 3 ? 90px : 0);
+        width: 360px;
+        height: self.preferred-height;
+        spacing: 10px;
+        animate y { duration: 200ms; easing: ease-out; }
+        for d in root.dl-items: DlTrack {
+            item: d;
+            open => { root.dl-open(d.id); }
+            toggle => { root.dl-toggle(d.id); }
+            cancel => { root.dl-cancel(d.id); }
+        }
+        for t in root.toasts: Toast { data: t; }
+    }
+
+    // Console morph: the console icon flies from its tile to the page header.
+    morph := Image {
+        source: root.morph-image;
+        image-fit: contain;
+        x: Morph.x;
+        y: Morph.y;
+        width: Morph.size;
+        height: Morph.size;
+        opacity: 0;
+        states [
+            flying when root.morph-phase == 1: {
+                x: 56px;
+                y: 80px + 4px + 4px;
+                width: 64px;
+                height: 64px;
+                opacity: 1;
+                in {
+                    animate x, y, width, height { duration: 440ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    animate opacity { duration: 120ms; }
+                }
+            }
+            landing when root.morph-phase == 2: {
+                x: 56px;
+                y: 80px + 4px + 4px;
+                width: 64px;
+                height: 64px;
+                opacity: 0;
+                in {
+                    animate opacity { duration: 220ms; }
+                }
+            }
+        ]
+    }
+
+    if root.notif-open: NotifMenu {
+        width: root.width;
+        height: root.height;
+        rows: root.notif-rows;
+        fidx: root.picker-focus;
+        scroll: root.picker-scroll;
+        anchor-x: bell-box.absolute-position.x + 17px;
+        top: bell-box.absolute-position.y + bell-box.height / 2 + 17px;
+        clicked(i) => { root.picker-clicked(i); }
+        hovered(i) => { root.picker-hovered(i); }
+    }
+
+    if root.picker-open: Picker {
+        width: root.width;
+        height: root.height;
+        title: root.picker-title;
+        items: root.picker-items;
+        fidx: root.picker-focus;
+        scroll: root.picker-scroll;
+        clicked(i) => { root.picker-clicked(i); }
+        hovered(i) => { root.picker-hovered(i); }
+    }
+
+    if root.notes-open: NotesDialog {
+        width: root.width;
+        height: root.height;
+        title: root.notes-title;
+        intro: root.notes-intro;
+        body: root.notes-body;
+        buttons: root.notes-buttons;
+        fidx: root.notes-focus;
+        progress: root.notes-progress;
+        error: root.notes-error;
+        scroll: root.notes-scroll;
+        clicked(i) => { root.notes-clicked(i); }
+        wheel(d) => { root.notes-wheel(d); }
+        metrics(c, v) => { root.notes-metrics(c, v); }
+    }
+
+    if root.login-open: LoginView {
+        width: root.width;
+        height: root.height;
+        server: root.login-server;
+        user: root.login-user;
+        pass: root.login-pass;
+        fidx: root.login-focus;
+        busy: root.login-busy;
+        error: root.login-error;
+        can-cancel: root.login-can-cancel;
+        kb: root.login-kb;
+        kb-keys: root.login-kb-keys;
+        kb-focus: root.login-kb-focus;
+        step: root.login-step;
+        emus: root.login-emus;
+        emu-focus: root.login-emu-focus;
+        emu-scroll: root.login-emu-scroll;
+        installing: root.login-installing;
+        emu-todo: root.login-emu-todo;
+        begin => { root.setup-start(); }
+        toggle(i) => { root.setup-toggle(i); }
+        install => { root.setup-install(); }
+        finish => { root.setup-finish(); }
+        field-clicked(i) => { root.login-field-clicked(i); }
+        key-clicked(i) => { root.login-key-clicked(i); }
+        submit => { root.login-submit(); }
+        cancel => { root.login-cancel(); }
+    }
+
+    HintBar {
+        y: parent.height - self.height;
+        hints: root.hints;
+    }
+
+    if root.show-stats: Rectangle {
+        x: 12px; y: parent.height - 76px; width: 260px; height: 26px; border-radius: 6px; background: #000000b0;
+        Text { text: root.stats; color: #7CFC00; font-size: 12px; font-family: "Consolas"; }
+    }
+}

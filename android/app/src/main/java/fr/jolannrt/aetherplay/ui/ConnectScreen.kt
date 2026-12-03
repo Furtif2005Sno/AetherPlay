@@ -33,7 +33,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Box
+import fr.jolannrt.aetherplay.Controller
+import fr.jolannrt.aetherplay.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -42,13 +54,19 @@ import fr.jolannrt.aetherplay.bt.HidGamepad
 import fr.jolannrt.aetherplay.net.Link
 import fr.jolannrt.aetherplay.net.Server
 
-private val Bg = Color(0xFF0D0B14)
-private val Card = Color(0xFF17141F)
-private val Accent = Color(0xFF8B5CF6)
-private val Muted = Color(0xFFA19BB0)
+// AetherPlay v1 look: near-black, translucent white surfaces, violet -> orange.
+private val Bg = Color(0xFF07070F)
+private val Card = Color(0x12FFFFFF)
+private val Border = Color(0x26FFFFFF)
+private val Accent = Color(0xFF8833EF)
+private val Orange = Color(0xFFF97202)
+private val Muted = Color(0x8CFFFFFF)
+private val Brand = Brush.horizontalGradient(listOf(Accent, Orange))
 
 @Composable
 fun ConnectScreen(
+    mode: Controller.Mode,
+    onMode: (Controller.Mode) -> Unit,
     servers: List<Server>,
     link: Link.Status,
     bluetooth: HidGamepad.Status,
@@ -67,18 +85,34 @@ fun ConnectScreen(
     onServerLink: (String, String, (String?) -> Unit) -> Unit = { _, _, _ -> },
     onServerUnlink: () -> Unit = {},
 ) {
-    Row(
+    Column(
         Modifier
             .fillMaxSize()
             .background(Bg)
-            .padding(24.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
+        // Logo, then the one way to the computer (never both: two players, mixed inputs).
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                buildAnnotatedString {
+                    append("Aether")
+                    withStyle(SpanStyle(brush = Brand)) { append("Play") }
+                },
+                color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        ModeSwitch(mode, onMode)
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         // Wi-Fi: find AetherPlay, pair with the code it shows.
-        Column(
+        if (mode == Controller.Mode.WIFI) Column(
             Modifier
                 .weight(1f)
-                .background(Card, RoundedCornerShape(16.dp))
+                .background(Card, RoundedCornerShape(18.dp))
+                .border(1.dp, Border, RoundedCornerShape(18.dp))
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
@@ -99,7 +133,7 @@ fun ConnectScreen(
                     "Réseau d'école ou public ? Les appareils y sont souvent isolés. Branche le téléphone en USB et active " +
                         "le partage de connexion USB (ou connecte l'ordinateur au point d'accès du téléphone), puis tape " +
                         "l'adresse affichée dans AetherPlay (Réglages > AetherPlay > Manette Android) ci-dessous. " +
-                        "Le Bluetooth, lui, marche sur tous les réseaux.",
+                        "Le Bluetooth (sélecteur en haut), lui, marche sur tous les réseaux.",
                     Color(0xFFFFB84D),
                 )
             }
@@ -108,7 +142,8 @@ fun ConnectScreen(
                     Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
-                        .background(Color(0xFF221E2C), RoundedCornerShape(10.dp))
+                        .background(Card, RoundedCornerShape(12.dp))
+                        .border(1.dp, Border, RoundedCornerShape(12.dp))
                         .clickable { onConnect(s) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -122,13 +157,16 @@ fun ConnectScreen(
                 }
             }
             ManualEntry(onConnect)
+            Spacer(Modifier.height(20.dp))
+            BrandButton("Afficher la manette", onOpenPad, Modifier.fillMaxWidth())
         }
 
         // Bluetooth: the computer sees the phone as a wireless controller.
-        Column(
+        if (mode == Controller.Mode.BLUETOOTH) Column(
             Modifier
                 .weight(1f)
-                .background(Card, RoundedCornerShape(16.dp))
+                .background(Card, RoundedCornerShape(18.dp))
+                .border(1.dp, Border, RoundedCornerShape(18.dp))
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
@@ -143,7 +181,7 @@ fun ConnectScreen(
                 }
                 HidGamepad.Status.Starting -> Line("Démarrage…", Muted)
                 is HidGamepad.Status.Unavailable -> {
-                    Line("${bluetooth.reason}. La manette passera par le Wi-Fi.", Color(0xFFFFB84D))
+                    Line("${bluetooth.reason}. Active le Bluetooth du téléphone, ou passe en Wi-Fi (sélecteur en haut).", Color(0xFFFFB84D))
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(onClick = onRetryBluetooth) { Text("Réessayer") }
                 }
@@ -180,12 +218,55 @@ fun ConnectScreen(
                 btEvents.reversed().forEach { Text(it, color = Muted, fontSize = 11.sp) }
             }
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = onOpenPad,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Afficher la manette") }
+            BrandButton("Afficher la manette", onOpenPad, Modifier.fillMaxWidth())
         }
+        }
+    }
+}
+
+/** Wi-Fi | Bluetooth: the link used, one at a time. */
+@Composable
+private fun ModeSwitch(mode: Controller.Mode, onMode: (Controller.Mode) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Card, RoundedCornerShape(50))
+            .border(1.dp, Border, RoundedCornerShape(50))
+            .padding(4.dp),
+    ) {
+        listOf(
+            Triple(Controller.Mode.WIFI, Icons.Filled.Wifi, "Wi-Fi"),
+            Triple(Controller.Mode.BLUETOOTH, Icons.Filled.Bluetooth, "Bluetooth"),
+        ).forEach { (m, icon, label) ->
+            val on = m == mode
+            Row(
+                Modifier
+                    .weight(1f)
+                    .then(if (on) Modifier.background(Brand, RoundedCornerShape(50)) else Modifier)
+                    .clickable(enabled = !on) { onMode(m) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(icon, null, tint = if (on) Color.White else Muted, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(label, color = if (on) Color.White else Muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Main action: violet -> orange pill. */
+@Composable
+private fun BrandButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(
+        modifier
+            .background(if (enabled) Brand else Brush.horizontalGradient(listOf(Card, Card)), RoundedCornerShape(50))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (enabled) Color.White else Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
 }
 

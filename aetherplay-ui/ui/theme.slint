@@ -1,0 +1,27 @@
+// AetherPlay v1 theme: the sober base of v0.8.21 (near-black, translucent
+// white surfaces) with violet (RomM) -> orange (OrionIT) touches only on the
+// focus halo, the Play button, the "Play" word and progress bars.
+export global Theme {
+    in-out property <bool> high-contrast: false;
+    in-out property <bool> effects: true;
+    // Era-styled launch bars (off: the Play button fills up instead).
+    in-out property <bool> retro: true;
+    out property <color> violet: #8833EF;
+    out property <color> orange: #F97202;
+    out property <color> bg: #07070f;
+    out property <color> bg2: #07070f;
+    out property <color> elevated: #ffffff0b;     // tiles at rest (4.5 %)
+    out property <color> surface: #ffffff12;      // focused / hovered (7 %)
+    out property <color> surface-soft: #ffffff0b;
+    out property <color> border: #ffffff12;
+    out property <color> border-strong: #ffffff26;
+    out property <color> yellow: #FCAB34;
+    out property <color> red: #ff5050;
+    out property <color> text: #FFFFFF;
+    out property <color> text-dim: high-contrast ? #FFFFFF : #ffffffd4;
+    out property <color> text-muted: high-contrast ? #DDDDDD : #ffffff8c;
+    out property <brush> brand: @linear-gradient(90deg, #8833EF 0%, #F97202 100%);
+    out property <brush> brand-diag: @linear-gradient(135deg, #8833EF 0%, #F97202 100%);
+    out property <length> radius: 14px;
+    out property <duration> focus-time: 150ms;
+}

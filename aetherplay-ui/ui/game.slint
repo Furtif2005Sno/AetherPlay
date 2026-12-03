@@ -1,0 +1,829 @@
+// Game page, converted from the v0.8.21 web page (GameDetails.vue):
+// cover on the left; title, meta line with chips, actions (Jouer, round
+// icon buttons, status / rating / difficulty), "Jouer à distance" /
+// "Émulateur pour ce jeu", then tabs (Aperçu, Fichiers, Media, Notes,
+// Sauvegardes, Métadonnées). Focus and scroll are decided in Rust.
+import { Theme } from "theme.slint";
+import { RetroBar } from "retro.slint";
+
+export struct LaunchView {
+    active: bool,
+    rom-id: int,
+    title: string,
+    label: string,
+    progress: float,
+    indeterminate: bool,
+    era: int,
+    step: int,
+    error: string,
+    running: bool,
+}
+
+export struct GChip { text: string, kind: int }
+export struct GGroup { title: string, items: [string] }
+export struct GKV { k: string, v: string }
+export struct GFile { name: string, size: string, sub: string, kind: int }
+
+export struct GameView {
+    title: string,
+    platform: string,
+    plat-icon: image,
+    has-plat-icon: bool,
+    date: string,
+    verified: bool,
+    chips: [GChip],
+    summary: string,
+    last-played: string,
+    players: string,
+    ages: [string],
+    groups: [GGroup],
+    shots: [image],
+    files: [GFile],
+    folder-name: string,
+    folder-info: string,
+    folder-path: string,
+    notes: [GFile],
+    saves: [GFile],
+    meta: [GKV],
+    status: string,
+    rating: string,
+    difficulty: string,
+    backlog: bool,
+    now-playing: bool,
+    loading: bool,
+    has-prev: bool,
+    has-next: bool,
+    remote: bool,
+    cover: image,
+    has-cover: bool,
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <int> kind; // 0 neutral, 1 region (blue), 2 language (violet), 3 tag (light)
+    height: 22px;
+    width: t.preferred-width + 16px;
+    border-radius: 6px;
+    background: kind == 1 ? #3b82f62e : kind == 2 ? #8833ef33 : kind == 3 ? #ffffff26 : #ffffff12;
+    border-width: 1px;
+    border-color: kind == 1 ? #3b82f655 : kind == 2 ? #8833ef66 : #ffffff1c;
+    t := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: kind == 1 ? #a9c8ff : kind == 2 ? #d2b8ff : Theme.text-dim;
+        vertical-alignment: center;
+    }
+}
+
+// Centres its child vertically inside a row.
+component Mid inherits VerticalLayout { alignment: center; }
+
+component Icon inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    width: 20px;
+    height: 20px;
+    fill: Theme.text;
+}
+
+// Round icon button (download, bookmark, now playing), with a tooltip
+// above it on hover / focus and an optional progress ring (download, the
+// ring fills along the outline like the App Store of the time).
+component RoundBtn inherits Rectangle {
+    in property <string> icon;
+    in property <bool> focused;
+    in property <bool> on;
+    in property <string> tip;
+    in property <float> ring: -1;
+    in property <bool> ring-dim;
+    callback clicked();
+    callback hovered();
+    property <float> shown: max(0.001, min(0.9999, ring));
+    animate shown { duration: 300ms; easing: ease-out; }
+    property <angle> a: shown * 360deg;
+    width: 46px;
+    height: 46px;
+    border-radius: 23px;
+    background: on ? #8833ef40 : focused ? Theme.surface : ta.has-hover ? #ffffff16 : Theme.elevated;
+    border-width: ring >= 0 ? 0 : focused ? 2px : 1px;
+    border-color: focused ? Theme.violet : on ? #8833ef90 : ta.has-hover ? #ffffff44 : Theme.border-strong;
+    transform-scale: ta.pressed ? 0.92 : focused ? 1.08 : ta.has-hover ? 1.05 : 1.0;
+    animate background, border-color { duration: 150ms; }
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    if root.ring >= 0: Path {
+        x: 0;
+        y: 0;
+        width: 46px;
+        height: 46px;
+        viewbox-width: 46;
+        viewbox-height: 46;
+        fill: transparent;
+        stroke: root.focused ? #8833ef60 : #ffffff22;
+        stroke-width: 3px;
+        commands: "M 23 1.5 A 21.5 21.5 0 1 1 22.99 1.5";
+    }
+    if root.ring >= 0: Path {
+        x: 0;
+        y: 0;
+        width: 46px;
+        height: 46px;
+        viewbox-width: 46;
+        viewbox-height: 46;
+        fill: transparent;
+        stroke: root.ring-dim ? #ffffff70 : Theme.violet;
+        stroke-width: 3px;
+        commands: "M 23 1.5 A 21.5 21.5 0 " + (root.shown > 0.5 ? "1" : "0") + " 1 " + (23 + 21.5 * sin(root.a)) + " " + (23 - 21.5 * cos(root.a));
+    }
+    Icon { commands: root.icon; fill: root.on ? #e2ccff : Theme.text; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+    // Tooltip
+    tipbox := Rectangle {
+        property <bool> show: root.tip != "" && (ta.has-hover || root.focused);
+        x: (parent.width - self.width) / 2;
+        y: -self.height - (show ? 12px : 6px);
+        width: tt.preferred-width + 24px;
+        height: 30px;
+        border-radius: 8px;
+        background: #1b1b29f8;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #000000b0;
+        opacity: show ? 1 : 0;
+        animate opacity, y { duration: 140ms; easing: ease-out; }
+        tt := Text { text: root.tip; color: Theme.text; font-size: 12px; font-weight: 600; }
+        Path {
+            y: parent.height - 1px;
+            width: 12px;
+            height: 6px;
+            fill: #1b1b29f8;
+            commands: "M 0 0 L 12 0 L 6 6 Z";
+        }
+    }
+}
+
+// Outlined pill with an icon and a label (status, rating, difficulty,
+// "Jouer à distance", "Émulateur pour ce jeu").
+component IconPill inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> focused;
+    in property <color> tint: Theme.text;
+    in property <length> h: 40px;
+    callback clicked();
+    callback hovered();
+    height: h;
+    width: row.preferred-width;
+    border-radius: h / 2;
+    background: focused ? Theme.surface : ta.has-hover ? #ffffff14 : transparent;
+    border-width: focused ? 2px : 1px;
+    border-color: focused ? Theme.violet : ta.has-hover ? #ffffff50 : Theme.border-strong;
+    transform-scale: ta.pressed ? 0.95 : focused ? 1.05 : ta.has-hover ? 1.03 : 1.0;
+    animate background, border-color { duration: 150ms; }
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    row := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        Mid { Icon { commands: root.icon; width: 17px; height: 17px; fill: root.tint; } }
+        Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+}
+
+component Label inherits Text {
+    color: Theme.text-muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+
+// File / save / note card. With `h` > 0 it has a fixed height and can take
+// the focus (A or click opens its actions).
+component Card inherits Rectangle {
+    in property <GFile> f;
+    in property <bool> focused;
+    in property <length> h: 0;
+    in property <bool> manageable: h > 0;
+    callback clicked();
+    callback hovered();
+    height: h > 0 ? h : col.preferred-height + 24px;
+    border-radius: 12px;
+    background: focused ? #ffffff16 : ta.has-hover && manageable ? #ffffff10 : Theme.elevated;
+    border-width: focused ? 2px : 1px;
+    border-color: focused ? Theme.violet : ta.has-hover && manageable ? #ffffff30 : Theme.border;
+    animate background, border-color { duration: 150ms; }
+    ta := TouchArea {
+        mouse-cursor: root.manageable ? pointer : default;
+        clicked => { if root.manageable { root.clicked(); } }
+        changed has-hover => { if self.has-hover && root.manageable { root.hovered(); } }
+    }
+    col := VerticalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        alignment: center;
+        HorizontalLayout {
+            spacing: 10px;
+            if f.kind == 1: Mid { Chip { text: "État"; kind: 2; } }
+            if f.kind == 2: Mid { Chip { text: "Sauvegarde"; kind: 1; } }
+            Text {
+                text: f.name;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text { text: f.size; color: Theme.text-muted; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+            if root.manageable: Mid {
+                Rectangle {
+                    width: gl.preferred-width + 22px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: root.focused ? Theme.violet : #ffffff12;
+                    opacity: root.focused || ta.has-hover ? 1 : 0.0;
+                    animate opacity, background { duration: 150ms; }
+                    gl := Text { text: "Gérer  ›"; color: white; font-size: 12px; font-weight: 700; }
+                }
+            }
+        }
+        if f.sub != "": Text {
+            text: f.sub;
+            color: Theme.text-muted;
+            font-size: 12.5px;
+            wrap: root.manageable ? no-wrap : word-wrap;
+            overflow: elide;
+        }
+    }
+}
+
+component Tabs inherits Rectangle {
+    in property <[string]> names;
+    in property <[int]> counts;
+    in property <int> current;
+    in property <bool> focused;
+    callback clicked(int);
+    height: 42px;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 4px;
+        for n[i] in root.names: Rectangle {
+            width: tr.preferred-width;
+            border-radius: 10px;
+            background: root.focused && i == root.current ? Theme.surface : tta.has-hover ? #ffffff0c : transparent;
+            animate background { duration: 150ms; }
+            tr := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 7px;
+                alignment: center;
+                Text {
+                    text: n;
+                    font-size: 15px;
+                    font-weight: i == root.current ? 700 : 600;
+                    color: i == root.current ? Theme.text : tta.has-hover ? Theme.text-dim : Theme.text-muted;
+                    vertical-alignment: center;
+                    animate color { duration: 150ms; }
+                }
+                if root.counts[i] >= 0: Mid {
+                    Rectangle {
+                        height: 18px;
+                        width: max(18px, ct.preferred-width + 10px);
+                        border-radius: 9px;
+                        background: i == root.current ? #8833ef55 : #ffffff14;
+                        ct := Text { text: root.counts[i]; font-size: 11px; font-weight: 700; color: Theme.text-dim; }
+                    }
+                }
+            }
+            // Active underline (violet), grows in.
+            Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                border-radius: 2px;
+                x: i == root.current ? 8px : parent.width / 2;
+                width: i == root.current ? parent.width - 16px : 0;
+                background: Theme.violet;
+                animate x, width { duration: 220ms; easing: ease-out; }
+            }
+            tta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clicked(i); }
+            }
+        }
+    }
+}
+
+export component GamePage inherits Rectangle {
+    in property <GameView> view;
+    in property <LaunchView> launch;
+    in property <bool> active;
+    in property <int> prow;    // 0 actions, 1 secondary, 2 tabs, 3 content
+    in property <int> fidx;
+    in property <int> tab;
+    in property <int> item;    // focused file / save (row 3)
+    in property <length> scroll;
+    in property <int> dl-state;       // 0 none, 1 downloading, 2 paused, 3 on this device, 4 checking
+    in property <float> dl-progress;
+    in property <string> dl-text;
+    callback clicked(int, int);
+    callback hovered(int, int);
+    callback tab-clicked(int);
+    callback item-clicked(int);
+    callback item-hovered(int);
+    callback nav(int);
+    callback metrics(float, float);
+
+    property <bool> mine: launch.active && launch.rom-id >= 0;
+    property <length> cover-w: min(270px, root.width * 0.2);
+    property <length> left: 56px;
+    property <length> right-x: left + cover-w + 40px;
+    property <length> right-w: root.width - right-x - 48px;
+    property <length> content-y: 300px;
+
+    function f(r: int, i: int) -> bool { return root.active && root.prow == r && root.fidx == i; }
+
+    // ---- cover column
+    Rectangle {
+        x: root.left;
+        y: 16px;
+        width: root.cover-w;
+        height: root.cover-w * 1.5;
+        border-radius: 14px;
+        background: Theme.surface;
+        clip: true;
+        drop-shadow-blur: 34px;
+        drop-shadow-color: #000000b0;
+        drop-shadow-offset-y: 10px;
+        if !root.view.has-cover: Text {
+            text: root.view.title;
+            color: Theme.text-muted;
+            font-size: 18px;
+            font-weight: 700;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: parent.width - 24px;
+        }
+        Image {
+            source: root.view.cover;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+            opacity: root.view.has-cover ? 1 : 0;
+            animate opacity { duration: 300ms; }
+        }
+    }
+
+    // ---- header
+    Rectangle {
+        x: root.right-x;
+        width: root.right-w;
+        y: 8px;
+        height: 52px;
+        Text {
+            x: 0;
+            width: parent.width - 110px;
+            text: root.view.title;
+            color: Theme.text;
+            font-size: 36px;
+            font-weight: 800;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        // Previous / next game of the list it was opened from (LT / RT).
+        for d[i] in [-1, 1]: Rectangle {
+            property <bool> on: d < 0 ? root.view.has-prev : root.view.has-next;
+            x: parent.width - (2 - i) * 46px;
+            y: 10px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: nta.has-hover && on ? #ffffff1c : Theme.elevated;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            opacity: on ? 1 : 0.35;
+            animate background { duration: 150ms; }
+            Icon {
+                width: 18px;
+                height: 18px;
+                commands: d < 0 ? "M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" : "M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z";
+            }
+            nta := TouchArea {
+                mouse-cursor: on ? pointer : default;
+                clicked => { if on { root.nav(d); } }
+            }
+        }
+    }
+    // Meta line: platform · date · verified · chips
+    HorizontalLayout {
+        x: root.right-x;
+        y: 64px;
+        width: min(self.preferred-width, root.right-w);
+        height: 28px;
+        spacing: 8px;
+        if root.view.has-plat-icon: Mid { Image { source: root.view.plat-icon; width: 20px; height: 20px; image-fit: contain; } }
+        Text { text: root.view.platform; color: Theme.text-dim; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+        if root.view.date != "": Text { text: "·  " + root.view.date; color: Theme.text-muted; font-size: 14px; vertical-alignment: center; }
+        if root.view.verified: Mid {
+            Icon {
+                width: 16px;
+                height: 16px;
+                fill: #3ecf8e;
+                commands: "M10,17L6,13L7.41,11.58L10,14.17L16.59,7.58L18,9M12,1L3,5V11C3,16.55 6.84,21.74 12,23C17.16,21.74 21,16.55 21,11V5L12,1Z";
+            }
+        }
+        for c in root.view.chips: Mid { Chip { text: c.text; kind: c.kind; } }
+    }
+
+    // Actions: Jouer, round buttons, then status / rating / difficulty at the right.
+    Rectangle {
+        x: root.right-x;
+        y: 106px;
+        width: root.right-w;
+        height: 52px;
+        HorizontalLayout {
+            spacing: 12px;
+            play := Rectangle {
+                width: pr.preferred-width + 52px;
+                height: 48px;
+                border-radius: 24px;
+                background: root.mine ? Theme.brand : pta.has-hover || root.f(0, 0) ? #ffffff : #f2f2f5;
+                border-width: root.f(0, 0) ? 3px : 0;
+                border-color: Theme.violet;
+                transform-scale: pta.pressed ? 0.95 : root.f(0, 0) ? 1.07 : pta.has-hover ? 1.04 : 1.0;
+                drop-shadow-blur: root.f(0, 0) ? 24px : 6px;
+                drop-shadow-color: root.f(0, 0) ? #8833ef88 : #00000060;
+                animate transform-scale { duration: 160ms; easing: ease-out; }
+                animate drop-shadow-blur { duration: 160ms; }
+                clip: true;
+                // Retro bars off: the button fills up with the progress.
+                if !Theme.retro && root.mine && !root.launch.running && root.launch.error == "": Rectangle {
+                    x: 0;
+                    width: parent.width * (root.launch.indeterminate ? 1 : root.launch.progress);
+                    background: #ffffff38;
+                    animate width { duration: 300ms; }
+                }
+                pr := HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Mid {
+                        Path {
+                            width: 13px;
+                            height: 15px;
+                            fill: root.mine ? white : #0b0b14;
+                            commands: "M 0 0 L 13 7.5 L 0 15 Z";
+                        }
+                    }
+                    Text {
+                        text: root.mine ? "En cours…" : "Jouer";
+                        color: root.mine ? white : #0b0b14;
+                        font-size: 17px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clicked(0, 0); }
+                    changed has-hover => { if self.has-hover { root.hovered(0, 0); } }
+                }
+            }
+            Mid {
+                RoundBtn {
+                    icon: root.dl-state == 1 || root.dl-state == 4 ? "M8,8H16V16H8Z"
+                        : root.dl-state == 3 ? "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+                        : "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z";
+                    ring: root.dl-state == 1 || root.dl-state == 2 || root.dl-state == 4 ? root.dl-progress : -1;
+                    ring-dim: root.dl-state == 2;
+                    tip: root.dl-state == 0 ? "Télécharger sur cet appareil"
+                        : root.dl-state == 1 ? "Mettre en pause · " + root.dl-text
+                        : root.dl-state == 2 ? root.dl-text + " · reprendre ou annuler"
+                        : root.dl-state == 3 ? "Téléchargé · supprimer de cet appareil"
+                        : root.dl-text;
+                    focused: root.f(0, 1);
+                    clicked => { root.clicked(0, 1); }
+                    hovered => { root.hovered(0, 1); }
+                }
+            }
+            Mid {
+                RoundBtn {
+                    icon: "M17,3H7A2,2 0 0,0 5,5V21L12,18L19,21V5C19,3.89 18.1,3 17,3Z";
+                    on: root.view.backlog;
+                    tip: root.view.backlog ? "Dans « À faire » · retirer" : "Ajouter à « À faire »";
+                    focused: root.f(0, 2);
+                    clicked => { root.clicked(0, 2); }
+                    hovered => { root.hovered(0, 2); }
+                }
+            }
+            Mid {
+                RoundBtn {
+                    icon: "M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z";
+                    on: root.view.now-playing;
+                    tip: root.view.now-playing ? "En cours · retirer" : "Marquer « En cours »";
+                    focused: root.f(0, 3);
+                    clicked => { root.clicked(0, 3); }
+                    hovered => { root.hovered(0, 3); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Mid {
+                IconPill {
+                    icon: "M12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z";
+                    text: root.view.status;
+                    focused: root.f(0, 4);
+                    clicked => { root.clicked(0, 4); }
+                    hovered => { root.hovered(0, 4); }
+                }
+            }
+            Mid {
+                IconPill {
+                    icon: "M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z";
+                    tint: Theme.yellow;
+                    text: root.view.rating;
+                    focused: root.f(0, 5);
+                    clicked => { root.clicked(0, 5); }
+                    hovered => { root.hovered(0, 5); }
+                }
+            }
+            Mid {
+                IconPill {
+                    icon: "M17.66,11.2C17.43,10.9 17.15,10.64 16.89,10.38C16.22,9.78 15.46,9.35 14.82,8.72C13.33,7.26 13,4.85 13.95,3C13,3.23 12.17,3.75 11.46,4.32C8.87,6.4 7.85,10.07 9.07,13.22C9.11,13.32 9.15,13.42 9.15,13.55C9.15,13.77 9,13.97 8.8,14.05C8.57,14.15 8.33,14.09 8.14,13.93C8.08,13.88 8.04,13.83 8,13.76C6.87,12.33 6.69,10.28 7.45,8.64C5.78,10 4.87,12.3 5,14.47C5.06,14.97 5.12,15.47 5.29,15.97C5.43,16.57 5.7,17.17 6,17.7C7.08,19.43 8.95,20.67 10.96,20.92C13.1,21.19 15.39,20.8 17.03,19.32C18.86,17.66 19.5,15 18.56,12.72L18.43,12.46C18.22,12 17.66,11.2 17.66,11.2Z";
+                    tint: Theme.orange;
+                    text: root.view.difficulty;
+                    focused: root.f(0, 6);
+                    clicked => { root.clicked(0, 6); }
+                    hovered => { root.hovered(0, 6); }
+                }
+            }
+        }
+    }
+
+    // Secondary row + launch progress
+    HorizontalLayout {
+        x: root.right-x;
+        y: 172px;
+        width: root.right-w;
+        height: 40px;
+        spacing: 10px;
+        alignment: start;
+        if root.view.remote: Mid {
+            IconPill {
+                h: 36px;
+                icon: "M16,17V19H2V17S2,13 9,13 16,17 16,17M12.5,7.5A3.5,3.5 0 1,0 9,11A3.5,3.5 0 0,0 12.5,7.5M15.94,13A5.32,5.32 0 0,1 18,17V19H22V17S22,13.37 15.94,13M15,4A3.39,3.39 0 0,0 13.07,4.59A5,5 0 0,1 13.07,10.41A3.39,3.39 0 0,0 15,11A3.5,3.5 0 0,0 15,4Z";
+                text: "Jouer à distance";
+                focused: root.f(1, 0);
+                clicked => { root.clicked(1, 0); }
+                hovered => { root.hovered(1, 0); }
+            }
+        }
+        Mid {
+            IconPill {
+                h: 36px;
+                icon: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z";
+                text: "Émulateur pour ce jeu";
+                focused: root.f(1, root.view.remote ? 1 : 0);
+                clicked => { root.clicked(1, root.view.remote ? 1 : 0); }
+                hovered => { root.hovered(1, root.view.remote ? 1 : 0); }
+            }
+        }
+        if root.launch.active: VerticalLayout {
+            padding-left: 16px;
+            alignment: center;
+            spacing: 6px;
+            Text {
+                text: root.launch.error != "" ? root.launch.error : root.launch.label;
+                color: root.launch.error != "" ? Theme.red : Theme.text-dim;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if Theme.retro && root.launch.error == "" && !root.launch.running: RetroBar {
+                width: min(360px, root.right-w - 420px);
+                era: root.launch.era;
+                progress: root.launch.progress;
+                indeterminate: root.launch.indeterminate;
+            }
+        }
+    }
+
+    // Tabs
+    Tabs {
+        x: root.right-x;
+        y: 236px;
+        width: root.right-w;
+        names: ["Aperçu", "Fichiers", "Media", "Notes", "Sauvegardes", "Métadonnées"];
+        counts: [-1, root.view.files.length, -1, root.view.notes.length, root.view.saves.length, -1];
+        current: root.tab;
+        focused: root.active && root.prow == 2;
+        clicked(i) => { root.tab-clicked(i); }
+    }
+
+    // Tab content (scroll decided in Rust: controller and wheel)
+    fl := Flickable {
+        x: root.right-x;
+        y: root.content-y;
+        width: root.right-w;
+        height: root.height - root.content-y;
+        interactive: false;
+        content-width: self.width;
+        content-height: col.preferred-height;
+        content-y: -min(root.scroll, max(0px, col.preferred-height - self.height));
+        animate content-y { duration: 220ms; easing: ease-out; }
+        property <float> ch: col.preferred-height / 1px;
+        property <float> vh: self.height / 1px;
+        changed ch => { root.metrics(self.ch, self.vh); }
+        changed vh => { root.metrics(self.ch, self.vh); }
+        init => { root.metrics(self.ch, self.vh); }
+        col := VerticalLayout {
+            width: parent.width;
+            padding-bottom: 120px;
+            spacing: 22px;
+            alignment: start;
+            if root.view.loading: Text { text: "Chargement…"; color: Theme.text-muted; font-size: 14px; }
+
+            // ---------- Aperçu
+            if root.tab == 0 && root.view.summary != "": Text {
+                text: root.view.summary;
+                color: Theme.text-dim;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+            if root.tab == 0 && (root.view.last-played != "" || root.view.players != "" || root.view.ages.length > 0): VerticalLayout {
+                spacing: 12px;
+                if root.view.last-played != "": HorizontalLayout {
+                    spacing: 16px;
+                    Label { text: "DERNIÈRE PARTIE"; width: 210px; vertical-alignment: center; }
+                    Text { text: root.view.last-played; color: Theme.text; font-size: 14px; vertical-alignment: center; }
+                }
+                if root.view.players != "": HorizontalLayout {
+                    spacing: 16px;
+                    alignment: start;
+                    Label { text: "JOUEURS"; width: 210px; vertical-alignment: center; }
+                    Chip { text: root.view.players; kind: 0; }
+                }
+                if root.view.ages.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Label { text: "CLASSIFICATION PAR ÂGE"; width: 218px; vertical-alignment: center; }
+                    for a in root.view.ages: Chip { text: a; kind: 3; }
+                }
+            }
+            if root.tab == 0 && root.view.groups.length > 0: Rectangle {
+                property <length> cw: (self.width - 2 * 24px) / 3;
+                height: ceil(root.view.groups.length / 3) * 74px;
+                for g[i] in root.view.groups: VerticalLayout {
+                    x: mod(i, 3) * (parent.cw + 24px);
+                    y: floor(i / 3) * 74px;
+                    width: parent.cw;
+                    height: 60px;
+                    spacing: 8px;
+                    alignment: start;
+                    Label { text: g.title; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for it in g.items: Chip { text: it; kind: 0; }
+                    }
+                }
+            }
+            if root.tab == 0 && root.view.shots.length > 0: VerticalLayout {
+                spacing: 10px;
+                Label { text: "MEDIA"; }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    for s[i] in root.view.shots: Rectangle {
+                        visible: i < 4;
+                        width: i < 4 ? min(240px, (root.right-w - 3 * 14px) / 4) : 0;
+                        height: self.width * 9 / 16;
+                        border-radius: 10px;
+                        clip: true;
+                        background: Theme.elevated;
+                        transform-scale: sta.has-hover ? 1.04 : 1.0;
+                        animate transform-scale { duration: 180ms; easing: ease-out; }
+                        Image { source: s; width: parent.width; height: parent.height; image-fit: cover; }
+                        sta := TouchArea { mouse-cursor: pointer; clicked => { root.tab-clicked(2); } }
+                    }
+                }
+            }
+            if root.tab == 0 && !root.view.loading && root.view.summary == "" && root.view.groups.length == 0: Text {
+                text: "Pas encore de description pour ce jeu.";
+                color: Theme.text-muted;
+                font-size: 14px;
+            }
+
+            // ---------- Fichiers
+            if root.tab == 1 && root.view.folder-name != "": Rectangle {
+                height: 70px;
+                border-radius: 12px;
+                background: #ffffff07;
+                border-width: 1px;
+                border-color: Theme.border;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    alignment: center;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Mid {
+                            Icon {
+                                width: 18px;
+                                height: 18px;
+                                fill: Theme.text-dim;
+                                commands: "M10,4H4C2.89,4 2,4.89 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V8C22,6.89 21.1,6 20,6H12L10,4Z";
+                            }
+                        }
+                        Text { text: root.view.folder-name; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: root.view.folder-info; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
+                    }
+                    Text { text: root.view.folder-path; color: Theme.text-muted; font-size: 12.5px; overflow: elide; }
+                }
+            }
+            if root.tab == 1: VerticalLayout {
+                spacing: 12px;
+                for fi[i] in root.view.files: Card {
+                    f: fi;
+                    h: 92px;
+                    focused: root.active && root.prow == 3 && root.item == i;
+                    clicked => { root.item-clicked(i); }
+                    hovered => { root.item-hovered(i); }
+                }
+                if root.view.files.length == 0 && !root.view.loading: Text { text: "Aucun fichier."; color: Theme.text-muted; font-size: 14px; }
+            }
+
+            // ---------- Media
+            if root.tab == 2: Rectangle {
+                property <length> cw: (self.width - 2 * 16px) / 3;
+                property <length> chh: self.cw * 9 / 16;
+                height: ceil(root.view.shots.length / 3) * (self.chh + 16px);
+                for s[i] in root.view.shots: Rectangle {
+                    x: mod(i, 3) * (parent.cw + 16px);
+                    y: floor(i / 3) * (parent.chh + 16px);
+                    width: parent.cw;
+                    height: parent.chh;
+                    border-radius: 12px;
+                    clip: true;
+                    background: Theme.elevated;
+                    Image { source: s; width: parent.width; height: parent.height; image-fit: cover; }
+                }
+            }
+            if root.tab == 2 && root.view.shots.length == 0 && !root.view.loading: Text { text: "Aucune capture d'écran."; color: Theme.text-muted; font-size: 14px; }
+
+            // ---------- Notes
+            if root.tab == 3: VerticalLayout {
+                spacing: 12px;
+                for n in root.view.notes: Card { f: n; }
+                if root.view.notes.length == 0 && !root.view.loading: Text { text: "Aucune note pour ce jeu."; color: Theme.text-muted; font-size: 14px; }
+            }
+
+            // ---------- Sauvegardes
+            if root.tab == 4: VerticalLayout {
+                spacing: 12px;
+                for s[i] in root.view.saves: Card {
+                    f: s;
+                    h: 74px;
+                    focused: root.active && root.prow == 3 && root.item == i;
+                    clicked => { root.item-clicked(i); }
+                    hovered => { root.item-hovered(i); }
+                }
+                if root.view.saves.length == 0 && !root.view.loading: Text { text: "Aucune sauvegarde ni état sur le serveur."; color: Theme.text-muted; font-size: 14px; }
+            }
+
+            // ---------- Métadonnées
+            if root.tab == 5: VerticalLayout {
+                spacing: 0px;
+                for m[i] in root.view.meta: Rectangle {
+                    height: max(40px, mv.preferred-height + 18px);
+                    background: mod(i, 2) == 0 ? #ffffff07 : transparent;
+                    border-radius: 8px;
+                    Label { x: 14px; width: 220px; text: m.k; vertical-alignment: center; }
+                    mv := Text {
+                        x: 250px;
+                        width: parent.width - 264px;
+                        text: m.v;
+                        color: Theme.text-dim;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

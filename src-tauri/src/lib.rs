@@ -1,4 +1,5 @@
 mod display;
+mod downloads;
 mod bt_link;
 mod bt_phone;
 mod cache;
@@ -6,6 +7,7 @@ mod config;
 mod controller;
 mod dualscreen;
 mod emulators;
+mod engine;
 mod extras;
 mod gamepad;
 mod import;
@@ -16,6 +18,7 @@ mod players;
 mod romm;
 mod roms;
 mod netplay;
+mod pads;
 mod saves;
 mod shell;
 mod switch_keys;
@@ -48,6 +51,7 @@ struct Settings {
     web_pad: bool,
     app_fullscreen: bool,
     emu_europe_fr: bool,
+    retroarch_players: bool,
     prefer_flatpak: bool,
 }
 
@@ -66,6 +70,7 @@ fn get_settings(app: AppHandle) -> Settings {
         web_pad: cfg.web_pad,
         app_fullscreen: cfg.app_fullscreen,
         emu_europe_fr: cfg.emu_europe_fr,
+        retroarch_players: cfg.retroarch_players,
         prefer_flatpak: cfg.prefer_flatpak,
     }
 }
@@ -82,6 +87,53 @@ async fn set_server(app: AppHandle, server_url: String) -> Result<(), String> {
     let mut cfg = config::load(&app);
     cfg.server_url = url;
     config::save(&app, &cfg)
+}
+
+/// v1 login screen: checks the server is RomM and the account logs in, then
+/// keeps the address and user (config.json) and the password (keychain).
+pub async fn login(app: &AppHandle, server_url: String, username: String, password: String) -> Result<Value, String> {
+    let mut url = server_url.trim().trim_end_matches('/').to_string();
+    if url.is_empty() || username.trim().is_empty() || password.is_empty() {
+        return Err("Remplis l'adresse du serveur, le nom d'utilisateur et le mot de passe.".into());
+    }
+    if !url.contains("://") {
+        url = format!("http://{url}");
+    }
+    let res = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(format!("{url}/api/heartbeat"))
+        .send()
+        .await
+        .map_err(|_| "Serveur injoignable : vérifie l'adresse et le réseau.".to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("Ce n'est pas un serveur RomM ({}).", res.status()));
+    }
+    let user = username.trim().to_string();
+    let me = romm::Client::new(&url, &user, &password)?.me().await;
+    if let Err(e) = me {
+        shell::log(app, &format!("connexion v1 refusée : {e}"));
+        return Err("Nom d'utilisateur ou mot de passe incorrect.".into());
+    }
+    config::set_password(&user, &password)?;
+    let mut cfg = config::load(app);
+    if cfg.username != user && !cfg.username.is_empty() {
+        config::clear_password(&cfg.username);
+    }
+    cfg.server_url = url.clone();
+    cfg.username = user.clone();
+    config::save(app, &cfg)?;
+    shell::log(app, &format!("connexion v1 : {user} sur {url}"));
+    Ok(json!({ "server_url": url, "username": user }))
+}
+
+/// v1: forgets the password (the login screen shows at the next start).
+pub fn logout(app: &AppHandle) -> Result<(), String> {
+    let cfg = config::load(app);
+    config::clear_password(&cfg.username);
+    Ok(())
 }
 
 #[tauri::command]
@@ -241,6 +293,191 @@ async fn install_emulator(app: AppHandle, id: String) -> Result<String, String> 
 fn rom_path(app: &AppHandle, rom: &romm::Rom) -> Result<PathBuf, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
     Ok(dir.join("roms").join(&rom.platform_slug).join(&rom.fs_name))
+}
+
+/// Multi-file ROMs (and folders, named without a file extension) come as a zip.
+fn rom_multi(rom: &romm::Rom) -> bool {
+    rom.multi || !roms::has_file_extension(&rom.fs_name)
+}
+
+/// The file the download writes: the ROM, or the zip extracted into `dest`.
+fn rom_download_file(dest: &std::path::Path, rom: &romm::Rom) -> PathBuf {
+    if rom_multi(rom) { dest.with_file_name(format!("{}.download.zip", rom.fs_name)) } else { dest.to_path_buf() }
+}
+
+/// Whether the ROM is already on this device, complete.
+fn rom_cached(dest: &std::path::Path, rom: &romm::Rom) -> bool {
+    if rom_multi(rom) {
+        dest.join(roms::MARKER).exists()
+    } else {
+        std::fs::metadata(dest).is_ok_and(|m| m.is_file() && (rom.fs_size_bytes == 0 || m.len() == rom.fs_size_bytes))
+    }
+}
+
+/// Progress of `fetch_rom`: stage ("rom", "verify", "extract"), done, total.
+type Report = std::sync::Arc<dyn Fn(&str, u64, u64) + Send + Sync>;
+
+fn sha1_file(path: &std::path::Path, mut progress: impl FnMut(u64, u64)) -> Result<String, String> {
+    use sha1::Digest;
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut h = sha1::Sha1::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let (mut done, mut last) = (0u64, 0u64);
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        done += n as u64;
+        if done - last >= 32 << 20 {
+            last = done;
+            progress(done, total);
+        }
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Downloads the ROM, resuming a paused or cut download (then checked
+/// against RomM's SHA-1 when it gives one), and extracts multi-file ROMs.
+async fn fetch_rom(
+    client: &romm::Client,
+    rom: &romm::Rom,
+    dest: &std::path::Path,
+    report: Report,
+    stop: impl Fn() -> romm::Stop,
+) -> Result<(), String> {
+    let multi = rom_multi(rom);
+    if multi && !rom.files.is_empty() {
+        return fetch_files(client, rom, dest, report, stop).await;
+    }
+    let file = rom_download_file(dest, rom);
+    let mut last = 0u64;
+    let (r1, r2) = (report.clone(), report.clone());
+    let resumed = client
+        .download_resumable(
+            rom,
+            &file,
+            move |done, total| {
+                if done - last >= 1 << 20 || done == total {
+                    last = done;
+                    r1("rom", done, total);
+                }
+            },
+            move |on| {
+                if on {
+                    r2("verify", 0, 0)
+                }
+            },
+            stop,
+        )
+        .await?;
+    if resumed
+        && !multi
+        && let Some(hash) = rom.sha1_hash.as_deref().filter(|h| h.len() == 40)
+    {
+        let (f, r) = (file.clone(), report.clone());
+        let got = tauri::async_runtime::spawn_blocking(move || sha1_file(&f, |d, t| r("verify", d, t)))
+            .await
+            .map_err(|e| e.to_string())??;
+        if !got.eq_ignore_ascii_case(hash) {
+            let _ = std::fs::remove_file(&file);
+            return Err("Fichier abîmé après la reprise : relance le téléchargement, il repartira de zéro".into());
+        }
+    }
+    if multi {
+        let (zip, dir, r) = (file.clone(), dest.to_path_buf(), report.clone());
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            let mut last = 0u64;
+            roms::extract_with_progress(&zip, &dir, |done, total| {
+                if done - last >= 8 << 20 || done == total {
+                    last = done;
+                    r("extract", done, total);
+                }
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        let _ = std::fs::remove_file(&file);
+        res.map_err(|e| format!("Extraction de la ROM : {e}"))?;
+    }
+    Ok(())
+}
+
+/// Multi-file ROM, file by file into its folder: each one resumable and
+/// checked (SHA-1) after a resume; the folder is complete once marked.
+async fn fetch_files(
+    client: &romm::Client,
+    rom: &romm::Rom,
+    dest: &std::path::Path,
+    report: Report,
+    stop: impl Fn() -> romm::Stop,
+) -> Result<(), String> {
+    let total: u64 = rom.files.iter().map(|f| f.file_size_bytes).sum();
+    let mut base = 0u64;
+    // An older run may have left the zip download or a plain file here.
+    for old in [rom_download_file(dest, rom).with_extension("part"), rom_download_file(dest, rom).with_extension("part.json")] {
+        let _ = std::fs::remove_file(old);
+    }
+    let _ = std::fs::remove_file(romm::part_path(&rom_download_file(dest, rom)));
+    let _ = std::fs::remove_file(romm::part_meta(&rom_download_file(dest, rom)));
+    if dest.is_file() {
+        let _ = std::fs::remove_file(dest);
+    }
+    for f in &rom.files {
+        let target = dest.join(rom.file_rel(f));
+        let have = std::fs::metadata(&target).map(|m| m.len()).ok();
+        if have.is_some_and(|n| f.file_size_bytes == 0 || n == f.file_size_bytes) {
+            base += f.file_size_bytes;
+            report("rom", base, total);
+            continue;
+        }
+        let (r1, r2) = (report.clone(), report.clone());
+        let mut last = 0u64;
+        let b = base;
+        let resumed = client
+            .download_file_resumable(
+                rom,
+                f,
+                &target,
+                move |done, _| {
+                    if done - last >= 1 << 20 {
+                        last = done;
+                        r1("rom", b + done, total);
+                    }
+                },
+                move |on| {
+                    if on {
+                        r2("verify", 0, 0)
+                    }
+                },
+                &stop,
+            )
+            .await?;
+        let got = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+        if f.file_size_bytes > 0 && got != f.file_size_bytes {
+            let _ = std::fs::remove_file(&target);
+            return Err(format!("{} : taille inattendue ({got} au lieu de {} octets)", f.file_name, f.file_size_bytes));
+        }
+        if resumed
+            && let Some(hash) = f.sha1_hash.as_deref().filter(|h| h.len() == 40)
+        {
+            let (p, r) = (target.clone(), report.clone());
+            let got = tauri::async_runtime::spawn_blocking(move || sha1_file(&p, |d, t| r("verify", d, t)))
+                .await
+                .map_err(|e| e.to_string())??;
+            if !got.eq_ignore_ascii_case(hash) {
+                let _ = std::fs::remove_file(&target);
+                return Err(format!("{} abîmé après la reprise : relance le téléchargement, ce fichier repartira de zéro", f.file_name));
+            }
+        }
+        base += f.file_size_bytes;
+        report("rom", base, total);
+    }
+    std::fs::write(dest.join(roms::MARKER), b"").map_err(|e| e.to_string())
 }
 
 fn path_vars(app: &AppHandle) -> Result<emulators::PathVars, String> {
@@ -621,7 +858,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     let dest = rom_path(&app, &rom).map_err(|e| fail("download-failed", e))?;
     // A ROM that is a folder in RomM comes as a zip even when RomM does not
     // flag it as multi-file: a name without a file extension is a folder.
-    let multi = rom.multi || !roms::has_file_extension(&rom.fs_name);
+    let multi = rom_multi(&rom);
     // An older download saved that zip as a plain file where the folder goes.
     if multi && dest.is_file() {
         let zip = dest.with_file_name(format!("{}.download.zip", rom.fs_name));
@@ -635,33 +872,37 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             let _ = std::fs::remove_file(&dest);
         }
     }
-    let cached = if multi {
-        dest.join(roms::MARKER).exists()
-    } else {
-        std::fs::metadata(&dest).is_ok_and(|m| rom.fs_size_bytes == 0 || m.len() == rom.fs_size_bytes)
-    };
-    if !cached {
-        // Multi-file ROMs arrive as a zip, extracted below.
-        let download_to =
-            if multi { dest.with_file_name(format!("{}.download.zip", rom.fs_name)) } else { dest.clone() };
-        let mut last = 0u64;
-        client
-            .download(&rom, &download_to, |done, total| {
-                // Throttle events to roughly every 1 MiB.
-                if done - last >= 1 << 20 || done == total {
-                    last = done;
-                    let progress = if total > 0 { done as f64 / total as f64 } else { 0.0 };
-                    launch_state(&app, rom_id, json!({ "status": "downloading", "stage": "rom",
-                        "progress": progress, "received": done, "total": total }));
-                }
-            }, || cancelled(rom_id))
-            .await
-            .map_err(|e| fail("download-failed", e))?;
-        if multi {
-            let res = extract_reporting(&app, rom_id, download_to.clone(), dest.clone(), None).await;
-            let _ = std::fs::remove_file(&download_to);
-            res.map_err(|e| fail("download-failed", format!("Extraction de la ROM : {e}")))?;
+    // A download started from the game page: followed here until it ends.
+    while downloads::running(rom_id) {
+        if cancelled(rom_id) {
+            downloads::pause(rom_id);
         }
+        if let Some((done, total)) = downloads::progress(rom_id) {
+            let progress = if total > 0 { done as f64 / total as f64 } else { 0.0 };
+            launch_state(&app, rom_id, json!({ "status": "downloading", "stage": "rom",
+                "progress": progress, "received": done, "total": total }));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    if cancelled(rom_id) {
+        return Err(fail("download-failed", romm::CANCELLED.into()));
+    }
+    if !rom_cached(&dest, &rom) {
+        downloads::LAUNCH_DL.store(rom_id, std::sync::atomic::Ordering::SeqCst);
+        let a = app.clone();
+        let report: Report = std::sync::Arc::new(move |stage: &str, done: u64, total: u64| {
+            let progress = if total > 0 { json!(done as f64 / total as f64) } else { Value::Null };
+            let stage = if stage == "extract" { "extract" } else { "rom" };
+            launch_state(&a, rom_id, json!({ "status": "downloading", "stage": stage,
+                "progress": progress, "received": done, "total": total }));
+        });
+        // Cancelling keeps what came (`.part`): the next try resumes it.
+        let res = fetch_rom(&client, &rom, &dest, report, || {
+            if cancelled(rom_id) { romm::Stop::Pause } else { romm::Stop::Go }
+        })
+        .await;
+        downloads::LAUNCH_DL.store(0, std::sync::atomic::Ordering::SeqCst);
+        res.map_err(|e| fail("download-failed", if e == romm::PAUSED { romm::CANCELLED.into() } else { e }))?;
     }
     let target = if multi { roms::launch_target(&dest, &rom.fs_name) } else { Ok(dest.clone()) }
         .map_err(|e| fail("launch-failed", e))?;
@@ -857,6 +1098,8 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     // keyboard-only, get player 1 pointed at the connected pad.
     let retroarch = cfg.emulator_paths.get("retroarch").map(PathBuf::from);
     let mut phone_mappings = Vec::new();
+    let mut pad_ignore = String::new();
+    let mut ra_append: Option<PathBuf> = None;
     match controller::find_sdl(std::path::Path::new(exe), retroarch.as_deref()) {
         Some(lib) => {
             let ini = emu.config_ini(exe, &vars);
@@ -865,8 +1108,42 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             let overrides = cfg.player_overrides.clone();
             let virtual_pads = phone::virtual_count();
             let pad_order = cfg.pad_order.clone();
+            let off = pads::off(&app);
+            let ra_file = (cfg.retroarch_players && emu.id == "retroarch")
+                .then(|| app.path().app_local_data_dir().ok().map(|d| d.join("retroarch-players.cfg")))
+                .flatten();
+            let ra_target = ra_file.clone();
             let res = tauri::async_runtime::spawn_blocking(move || {
+                let ra_file = ra_target;
                 let mut found = controller::detect(&lib)?;
+                // Controllers turned off in the settings: hidden from SDL (by
+                // ids; not the Xbox 360 ids, shared by phones' virtual
+                // controllers) and given no player. Phones turned off have no
+                // virtual controller at all.
+                let mut ignore: Vec<(u16, u16)> = Vec::new();
+                for p in &found.pads {
+                    if off.contains(&pads::pad_key(&p.guid))
+                        && let Some(vp) = pads::vid_pid(&p.guid).filter(|vp| *vp != pads::VIGEM)
+                        && !ignore.contains(&vp)
+                    {
+                        ignore.push(vp);
+                    }
+                }
+                // What the emulator's SDL will list, in its order (for RetroArch's ports).
+                let sdl_seen: Vec<(String, usize, String)> = found
+                    .pads
+                    .iter()
+                    .filter(|p| pads::vid_pid(&p.guid).is_none_or(|vp| !ignore.contains(&vp)))
+                    .map(|p| (p.guid.clone(), p.port, p.path.clone()))
+                    .collect();
+                let mut vigem_left = virtual_pads;
+                found.pads.retain(|p| {
+                    if pads::vid_pid(&p.guid) == Some(pads::VIGEM) && vigem_left > 0 {
+                        vigem_left -= 1;
+                        return true;
+                    }
+                    !off.contains(&pads::pad_key(&p.guid))
+                });
                 // A phone whose app is closed may still be listed: its idle
                 // controller would take a player's place.
                 let before = found.pads.len();
@@ -921,18 +1198,34 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                     ("dolphin", _, Some(dir)) => Some(players::dolphin(dir, &found.pads)?.join(", ")),
                     ("retroarch", _, _) => {
                         players::retroarch(&exe_path, &found.phones)?;
-                        None
+                        match &ra_file {
+                            Some(f) => {
+                                let ports: Vec<usize> = found
+                                    .pads
+                                    .iter()
+                                    .filter_map(|p| sdl_seen.iter().position(|s| s.0 == p.guid && s.1 == p.port && s.2 == p.path))
+                                    .collect();
+                                Some(players::retroarch_players(f, &ports)?)
+                            }
+                            None => None,
+                        }
                     }
                     _ => None,
                 }
                 .filter(|s| !s.is_empty());
-                Ok::<_, String>((found.phone_mappings, players, bt_players, idle_phones))
+                let ignore_env = ignore.iter().map(|(v, p)| format!("0x{v:04x}/0x{p:04x}")).collect::<Vec<_>>().join(",");
+                Ok::<_, String>((found.phone_mappings, players, bt_players, idle_phones, ignore_env))
             })
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r);
             match res {
-                Ok((mappings, applied, bt_players, idle_phones)) => {
+                Ok((mappings, applied, bt_players, idle_phones, ignore_env)) => {
+                    if !ignore_env.is_empty() {
+                        shell::log(&app, &format!("manette : manettes désactivées masquées ({ignore_env})"));
+                    }
+                    pad_ignore = ignore_env;
+                    ra_append = ra_file.clone().filter(|f| f.exists() && emu.id == "retroarch");
                     if idle_phones > 0 {
                         shell::log(&app, &format!("manette : {idle_phones} manette(s) Android Bluetooth inactive(s) (app fermée), ignorée(s)"));
                     }
@@ -1065,6 +1358,11 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     let room = plan.room.clone();
     let mut extra = plan.args.clone();
     extra.extend(emulators::split_args(&game.args));
+    // RetroArch: players set by AetherPlay (see players::retroarch_players).
+    if let Some(f) = &ra_append {
+        extra.insert(0, f.to_string_lossy().into_owned());
+        extra.insert(0, "--appendconfig".into());
+    }
     if !game.is_empty() {
         shell::log(&app, &format!("launch rom={rom_id} : réglages du jeu (plein écran {:?}, options {:?})", game.fullscreen, game.args));
     }
@@ -1101,6 +1399,19 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         &extra,
     )
         .and_then(|mut c| {
+            if !pad_ignore.is_empty() {
+                let mut all = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap_or_default();
+                if !all.is_empty() {
+                    all.push(',');
+                }
+                all.push_str(&pad_ignore);
+                c.env("SDL_GAMECONTROLLER_IGNORE_DEVICES", all);
+            }
+            if ra_append.is_some() {
+                // Same controller order as AetherPlay's detection (ports).
+                c.env("SDL_JOYSTICK_RAWINPUT", "0");
+                c.env("SDL_JOYSTICK_HIDAPI_XBOX", "0");
+            }
             if !phone_mappings.is_empty() {
                 let mut all = std::env::var("SDL_GAMECONTROLLERCONFIG").unwrap_or_default();
                 for m in &phone_mappings {
@@ -1315,6 +1626,7 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
         "web_pad" => cfg.web_pad = value,
         "emu_europe_fr" => cfg.emu_europe_fr = value,
         "prefer_flatpak" => cfg.prefer_flatpak = value,
+        "retroarch_players" => cfg.retroarch_players = value,
         "app_fullscreen" => {
             cfg.app_fullscreen = value;
             apply_fullscreen(&app, value);
@@ -1455,19 +1767,59 @@ async fn detect_controllers(app: AppHandle) -> Result<Vec<serde_json::Value>, St
         .find_map(|exe| controller::find_sdl(std::path::Path::new(exe), retroarch.as_deref()))
         .ok_or("SDL3 introuvable : installe Eden ou Eglantine depuis AetherPlay.")?;
     let order = cfg.pad_order.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let pads = tauri::async_runtime::spawn_blocking(move || {
         let mut pads = controller::detect(&lib)?.pads;
         pads.sort_by_key(|p| order.iter().position(|n| *n == p.name).unwrap_or(usize::MAX));
-        Ok(pads
-            .iter()
-            .map(|p| {
-                let phone = p.name == controller::PHONE_NAME;
-                json!({ "name": p.name, "phone": phone, "idle": phone && !bt_phone::answers(&p.path) })
-            })
-            .collect())
+        Ok::<_, String>(pads.into_iter().map(|p| {
+            let idle = p.name == controller::PHONE_NAME && !bt_phone::answers(&p.path);
+            (p, idle)
+        }).collect::<Vec<_>>())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    // The phones' virtual controllers show as Xbox 360 controllers: named
+    // after the phones (enabled ones, by player); phones turned off follow.
+    let off = pads::off(&app);
+    let mut phones = phone::connected();
+    phones.sort_by_key(|p| p.2);
+    for p in phones.iter_mut() {
+        p.1 = pads::fun_name(&app, &p.0);
+    }
+    let (on_phones, off_phones): (Vec<_>, Vec<_>) = phones.into_iter().partition(|p| !off.contains(&p.0));
+    let mut on_phones = on_phones.into_iter();
+    let mut out = Vec::new();
+    for (p, idle) in pads {
+        let vigem = pads::vid_pid(&p.guid) == Some(pads::VIGEM);
+        if vigem && let Some((key, fun, player, device)) = on_phones.next() {
+            out.push(json!({ "name": p.name, "key": key, "fun": fun, "off": false, "kind": "wifi",
+                "device": device, "player": player, "idle": false }));
+            continue;
+        }
+        let key = pads::pad_key(&p.guid);
+        let bt = p.name == controller::PHONE_NAME;
+        out.push(json!({ "name": p.name, "fun": pads::fun_name(&app, &key), "off": off.contains(&key), "key": key,
+            "kind": if bt { "bluetooth" } else { "pad" }, "phone": bt, "idle": idle }));
+    }
+    // Phones without a virtual controller (driver missing): listed all the same.
+    for (key, fun, player, device) in on_phones {
+        out.push(json!({ "name": "Téléphone", "key": key, "fun": fun, "off": false, "kind": "wifi",
+            "device": device, "player": player, "idle": false }));
+    }
+    for (key, fun, player, device) in off_phones {
+        out.push(json!({ "name": "Xbox 360 Controller", "key": key, "fun": fun, "off": true, "kind": "wifi",
+            "device": device, "player": player, "idle": false }));
+    }
+    Ok(out)
+}
+
+/// Turns a controller off (no player in games) or back on.
+fn set_pad_enabled(app: AppHandle, key: String, on: bool) -> Result<(), String> {
+    pads::set_enabled(&app, &key, on)
+}
+
+/// Gives a controller another fun name.
+fn rename_pad(app: AppHandle, key: String) -> Result<String, String> {
+    pads::rename(&app, &key)
 }
 
 /// Player order of the controllers (names, J1 first); empty: automatic.
@@ -1746,6 +2098,18 @@ pub fn run() {
             #[cfg(debug_assertions)]
             sim_launch(app.handle().clone());
             install_crash_log(app.handle());
+            // Native v1 interface (aetherplay-ui): the engine alone, no window.
+            if engine::wanted() {
+                engine::start(app.handle().clone());
+                // Same background services as the full app: quit combo,
+                // phone controllers (Wi-Fi, web, Bluetooth).
+                gamepad::spawn_watcher(app.handle().clone());
+                phone::start(app.handle().clone());
+                bt_phone::spawn(app.handle().clone());
+                bt_link::spawn(app.handle().clone());
+                updater::spawn(app.handle().clone());
+                return Ok(());
+            }
             shell::create_main_window(app.handle())?;
             display::apply(app.handle());
             gamepad::spawn_watcher(app.handle().clone());

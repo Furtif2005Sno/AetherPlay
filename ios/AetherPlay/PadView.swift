@@ -443,15 +443,24 @@ struct PadScreen: View {
         }
     }
 
+    /// "J1 · Mario", "Désactivée · Mario", or "—".
+    private var chip: String {
+        let who = model.link.padOff ? "Désactivée" : (model.link.player > 0 ? "J\(model.link.player)" : nil)
+        let parts = [who, model.link.padName.isEmpty ? nil : model.link.padName].compactMap { $0 }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    }
+
     private var topBar: some View {
         VStack {
             HStack(spacing: 10) {
-                Text(model.link.player > 0 ? "J\(model.link.player)" : "—")
-                    .font(.system(size: 13, weight: .heavy)).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(Color(argb: layout.accent)))
+                Text(chip)
+                    .font(.system(size: 13, weight: .heavy)).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(model.link.padOff ? Color(argb: 0xFF4A4658) : Color(argb: layout.accent)))
                 Text(model.link.game?.name ?? layout.title)
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if !model.link.wifiInput {
+                if model.link.padOff {
+                    Text("Manette désactivée dans AetherPlay (Réglages > Manettes)").font(.system(size: 11)).foregroundColor(.orange)
+                } else if !model.link.wifiInput {
                     Text("Wi-Fi : menus seulement").font(.system(size: 11)).foregroundColor(.orange)
                 }
                 Spacer()

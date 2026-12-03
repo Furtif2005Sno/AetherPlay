@@ -1,0 +1,394 @@
+// Settings screen (every v0.8.21 setting), controller first: sections on
+// the left, rows on the right, the focused row explained underneath.
+// Choices open the full-screen Picker. Focus and scroll come from Rust.
+import { Theme } from "theme.slint";
+
+// kind: 0 info, 1 toggle, 2 choice, 3 buttons, 4 player slot, 5 QR code, 6 sub-title.
+export struct SRow {
+    kind: int,
+    title: string,
+    value: string,
+    desc: string,
+    on: bool,
+    tag: string,
+    dim: bool,
+    buttons: [string],
+}
+
+component Tag inherits Rectangle {
+    in property <string> text;
+    in property <bool> strong;
+    width: label.preferred-width + 16px;
+    height: 24px;
+    border-radius: 12px;
+    background: strong ? Theme.brand : Theme.surface;
+    label := Text { text: root.text; color: white; font-size: 12px; font-weight: 700; }
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 52px;
+    height: 30px;
+    border-radius: 15px;
+    background: on ? Theme.brand : #ffffff1f;
+    animate background { duration: 180ms; }
+    Rectangle {
+        x: root.on ? root.width - self.width - 4px : 4px;
+        animate x { duration: 150ms; easing: ease-out; }
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: white;
+    }
+}
+
+component Pill inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    callback clicked();
+    callback hovered();
+    width: t.preferred-width + 32px;
+    height: 38px;
+    border-radius: 19px;
+    background: focused ? Theme.surface : ta.has-hover ? #ffffff14 : Theme.elevated;
+    border-width: focused ? 2px : 1px;
+    border-color: focused ? Theme.violet : ta.has-hover ? #ffffff40 : Theme.border-strong;
+    transform-scale: ta.pressed ? 0.96 : focused || ta.has-hover ? 1.04 : 1.0;
+    animate background, border-color { duration: 150ms; }
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    t := Text { text: root.text; color: Theme.text; font-size: 14px; font-weight: 600; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <SRow> data;
+    in property <bool> focused;
+    in property <int> btn;
+    in property <bool> moving;
+    in property <image> qr;
+    callback clicked(int);
+    callback hovered(int);
+    property <bool> takes: data.buttons.length > 0;
+    height: data.kind == 0 ? 50px : data.kind == 5 ? 250px : data.kind == 6 ? 46px : 66px;
+    border-radius: 12px;
+    background: data.kind == 6 ? transparent : focused ? #ffffff16 : row-ta.has-hover && takes ? #ffffff10 : data.kind == 0 ? transparent : Theme.elevated;
+    transform-scale: focused && data.kind != 5 && data.kind != 6 ? 1.01 : 1.0;
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    animate border-width { duration: 120ms; }
+    border-width: focused && data.kind != 3 ? 2px : 0;
+    border-color: data.on && data.kind == 4 ? Theme.orange : Theme.violet;
+    animate background { duration: Theme.focus-time; }
+    row-ta := TouchArea {
+        enabled: root.takes;
+        mouse-cursor: root.takes ? pointer : default;
+        clicked => { root.clicked(0); }
+        changed has-hover => { if self.has-hover { root.hovered(0); } }
+    }
+    if data.kind == 6: Text {
+        x: 4px;
+        y: parent.height - self.height - 6px;
+        text: root.data.title;
+        color: Theme.text-muted;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+    }
+    if data.kind == 5: HorizontalLayout {
+        padding: 14px;
+        spacing: 22px;
+        Image { source: root.qr; width: 222px; height: 222px; image-rendering: pixelated; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            Text { text: root.data.title; color: Theme.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+            Text { text: root.data.value; color: Theme.text-dim; font-size: 14px; font-family: "Consolas"; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 10px;
+                for b[j] in root.data.buttons: Pill {
+                    text: b;
+                    focused: root.focused && root.btn == j;
+                    clicked => { root.clicked(j); }
+                    hovered => { root.hovered(j); }
+                }
+            }
+        }
+    }
+    if data.kind != 5 && data.kind != 6: HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 16px;
+        spacing: 14px;
+        if root.data.tag != "": Tag {
+            y: (parent.height - self.height) / 2;
+            text: root.data.tag;
+            strong: root.data.kind == 4 && !root.data.dim;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.data.title;
+                color: root.data.dim ? Theme.text-muted : Theme.text;
+                font-size: root.data.kind == 0 ? 15px : 16px;
+                font-weight: root.data.kind == 0 ? 500 : 650;
+                overflow: elide;
+            }
+            if root.data.kind == 3 && root.data.value != "": Text {
+                text: root.data.value;
+                color: Theme.text-dim;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        if root.data.kind == 0 || root.data.kind == 2: Text {
+            text: root.data.value + (root.data.kind == 2 ? "   ›" : "");
+            color: root.data.kind == 2 ? Theme.text : Theme.text-muted;
+            font-size: 15px;
+            font-weight: root.data.kind == 2 ? 600 : 400;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.width * 0.5;
+        }
+        if root.data.kind == 1: Switch { on: root.data.on; y: (parent.height - self.height) / 2; }
+        if root.data.kind == 4: Text {
+            text: root.data.on ? "▲ ▼  déplacer" : "";
+            color: Theme.orange;
+            font-size: 13px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        if root.data.kind == 3: HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            for b[j] in root.data.buttons: Pill {
+                y: (parent.height - self.height) / 2;
+                text: b;
+                focused: root.focused && root.btn == j;
+                clicked => { root.clicked(j); }
+                hovered => { root.hovered(j); }
+            }
+        }
+    }
+}
+
+export component SettingsView inherits Rectangle {
+    in property <[string]> sections;
+    in property <int> section;
+    in property <int> part;
+    in property <bool> active;
+    in property <[SRow]> rows;
+    in property <int> cur-row;
+    in property <int> btn;
+    in property <bool> moving;
+    in property <length> scroll;
+    in property <string> notice;
+    in property <string> error;
+    in property <string> desc;
+    in property <image> qr;
+    callback section-clicked(int);
+    callback row-clicked(int, int);
+    callback row-hovered(int, int);
+
+    property <length> list-w: root.width >= 1100px ? 300px : 230px;
+
+    // Sections
+    VerticalLayout {
+        x: 56px;
+        y: 24px;
+        width: root.list-w;
+        alignment: start;
+        spacing: 4px;
+        Text { text: "Réglages"; color: Theme.text; font-size: 28px; font-weight: 800; }
+        Rectangle { height: 14px; }
+        for s[i] in root.sections: Rectangle {
+            height: 46px;
+            border-radius: 12px;
+            property <bool> f: root.active && root.part == 0 && root.section == i;
+            background: f ? Theme.surface : root.section == i ? Theme.elevated : sec-ta.has-hover ? #ffffff0c : transparent;
+            animate background { duration: 150ms; }
+            border-width: f ? 2px : 0;
+            border-color: Theme.violet;
+            Rectangle {
+                x: 0;
+                width: 4px;
+                height: 22px;
+                border-radius: 2px;
+                background: Theme.brand;
+                opacity: root.section == i ? 1 : 0;
+                animate opacity { duration: 180ms; }
+            }
+            Text {
+                x: root.section == i || sec-ta.has-hover ? 22px : 18px;
+                animate x { duration: 160ms; easing: ease-out; }
+                text: s;
+                color: root.section == i ? Theme.text : Theme.text-dim;
+                font-size: 15px;
+                font-weight: root.section == i ? 700 : 500;
+                overflow: elide;
+                width: parent.width - 28px;
+            }
+            sec-ta := TouchArea { mouse-cursor: pointer; clicked => { root.section-clicked(i); } }
+        }
+    }
+
+    // Rows of the section
+    Rectangle {
+        x: 56px + root.list-w + 36px;
+        width: root.width - self.x - 56px;
+        y: 0;
+        height: root.height;
+        Text {
+            y: 30px;
+            text: root.sections[root.section];
+            color: Theme.text;
+            font-size: 22px;
+            font-weight: 700;
+        }
+        if root.notice != "" || root.error != "": Text {
+            y: 64px;
+            width: parent.width;
+            text: root.error != "" ? root.error : root.notice;
+            color: root.error != "" ? Theme.red : #3fb950;
+            font-size: 13px;
+            overflow: elide;
+        }
+        Flickable {
+            y: 92px;
+            // Full height: the explanation bubble floats over the list.
+            height: root.height - 92px;
+            interactive: false;
+            content-y: -root.scroll;
+            content-height: col.preferred-height;
+            animate content-y { duration: 180ms; easing: ease-out; }
+            col := VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+                padding-left: 4px;
+                padding-right: 4px;
+                padding-top: 4px;
+                padding-bottom: 230px;
+                for r[i] in root.rows: SettingRow {
+                    data: r;
+                    focused: root.active && root.part == 1 && root.cur-row == i;
+                    btn: root.btn;
+                    moving: root.moving;
+                    qr: root.qr;
+                    clicked(j) => { root.row-clicked(i, j); }
+                    hovered(j) => { root.row-hovered(i, j); }
+                }
+            }
+        }
+        // What the focused row does: a floating bubble over the list
+        // (smoky shadow, like the controls bubble), never cutting it.
+        Rectangle {
+            property <length> h: min(desc-text.preferred-height + 28px, 132px);
+            x: 0;
+            width: parent.width;
+            height: self.h;
+            y: root.height - 104px - self.h;
+            opacity: root.desc != "" ? 1 : 0;
+            animate opacity { duration: 180ms; }
+            animate y { duration: 180ms; easing: ease-out; }
+            border-radius: 16px;
+            background: #0b0b12ee;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #000000d0;
+            desc-text := Text {
+                x: 20px;
+                y: 14px;
+                width: parent.width - 40px;
+                height: parent.height - 28px;
+                text: root.desc;
+                color: Theme.text-dim;
+                font-size: 13px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Full-screen list for a choice (big targets for a controller).
+export component Picker inherits Rectangle {
+    in property <string> title;
+    in property <[string]> items;
+    in property <int> fidx;
+    in property <length> scroll;
+    callback clicked(int);
+    callback hovered(int);
+    background: #000000b8;
+    opacity: 0;
+    init => { self.opacity = 1; card.shown = true; }
+    animate opacity { duration: 160ms; }
+    TouchArea { clicked => { root.clicked(-1); } }
+    card := Rectangle {
+        in-out property <bool> shown;
+        transform-scale: shown ? 1.0 : 0.94;
+        animate transform-scale { duration: 200ms; easing: ease-out; }
+        width: min(620px, root.width - 80px);
+        height: list.height + 110px;
+        border-radius: 20px;
+        background: #11111bf5;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 50px;
+        drop-shadow-color: #000000e0;
+        TouchArea { }
+        Text {
+            x: 28px;
+            y: 24px;
+            width: parent.width - 56px;
+            text: root.title;
+            color: Theme.text;
+            font-size: 19px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        list := Flickable {
+            x: 20px;
+            y: 84px;
+            width: parent.width - 40px;
+            height: min(root.items.length * 58px, 520px, root.height - 220px);
+            interactive: false;
+            content-y: -root.scroll;
+            content-height: root.items.length * 58px;
+            animate content-y { duration: 150ms; easing: ease-out; }
+            VerticalLayout {
+                alignment: start;
+                for it[i] in root.items: Rectangle {
+                    height: 58px;
+                    property <bool> f: root.fidx == i;
+                    Rectangle {
+                        y: 4px;
+                        height: 50px;
+                        border-radius: 12px;
+                        background: f ? Theme.surface : it-ta.has-hover ? #ffffff0c : transparent;
+                        animate background { duration: 120ms; }
+                        border-width: f ? 2px : 0;
+                        border-color: Theme.violet;
+                        Text {
+                            x: f ? 24px : 18px;
+                            animate x { duration: 150ms; easing: ease-out; }
+                            text: it;
+                            color: f ? Theme.text : Theme.text-dim;
+                            font-size: 16px;
+                            font-weight: f ? 700 : 500;
+                        }
+                    }
+                    it-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.clicked(i); }
+                        changed has-hover => { if self.has-hover { root.hovered(i); } }
+                    }
+                }
+            }
+        }
+    }
+}

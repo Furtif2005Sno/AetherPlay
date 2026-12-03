@@ -35,6 +35,19 @@ import fr.jolannrt.aetherplay.ui.Backdrop
 import fr.jolannrt.aetherplay.ui.ConnectScreen
 import fr.jolannrt.aetherplay.ui.PadScreen
 
+/** AetherPlay v1 colours for the Material parts (dialogs, fields, buttons). */
+private val V1Colors = androidx.compose.material3.darkColorScheme(
+    primary = androidx.compose.ui.graphics.Color(0xFF8833EF),
+    onPrimary = androidx.compose.ui.graphics.Color.White,
+    secondary = androidx.compose.ui.graphics.Color(0xFFF97202),
+    background = androidx.compose.ui.graphics.Color(0xFF07070F),
+    surface = androidx.compose.ui.graphics.Color(0xFF11111B),
+    surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFF17172A),
+    onSurface = androidx.compose.ui.graphics.Color.White,
+    onSurfaceVariant = androidx.compose.ui.graphics.Color(0xD4FFFFFF),
+    outline = androidx.compose.ui.graphics.Color(0x40FFFFFF),
+)
+
 class MainActivity : ComponentActivity() {
     // The links live in Controller, kept running by ControllerService.
     private val discovery get() = Controller.discovery
@@ -52,8 +65,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        hid.start()
-        Controller.btLink.start()
+        if (Controller.mode.value == Controller.Mode.BLUETOOTH) {
+            hid.start()
+            Controller.btLink.start()
+        }
     }
 
     private val askVisible = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
@@ -90,7 +105,9 @@ class MainActivity : ComponentActivity() {
             link.connect(server, prefs.getString("token:${server.name}", null), deviceName)
         }
 
-        setContent {
+        setContent { androidx.compose.material3.MaterialTheme(colorScheme = V1Colors) {
+            val mode by Controller.mode.collectAsState()
+            val bluetoothMode = mode == Controller.Mode.BLUETOOTH
             val servers by discovery.servers.collectAsState()
             val linkStatus by link.status.collectAsState()
             val linkGame by link.game.collectAsState()
@@ -100,7 +117,7 @@ class MainActivity : ComponentActivity() {
             val btEvents by hid.events.collectAsState()
             var btExtended by remember { mutableStateOf(hid.extended) }
             var btSerial by remember { mutableStateOf(Controller.btLink.enabled) }
-            val wifiUp = linkStatusNow is Link.Status.Connected
+            val wifiUp = !bluetoothMode && linkStatusNow is Link.Status.Connected
             // Bluetooth serial channel (with cover), else the experimental HID channel.
             val btLinkUp by Controller.btLink.connected.collectAsState()
             val btLinkGame by Controller.btLink.game.collectAsState()
@@ -110,8 +127,9 @@ class MainActivity : ComponentActivity() {
             val relayGame by Controller.relay.game.collectAsState()
             val relayPlayer by Controller.relay.player.collectAsState()
             val relayProblem by Controller.relay.problem.collectAsState()
-            LaunchedEffect(relayLinked, wifiUp) { Controller.relay.setActive(relayLinked && !wifiUp) }
+            LaunchedEffect(relayLinked, bluetoothMode) { Controller.relay.setActive(relayLinked && bluetoothMode) }
             val btGame = when {
+                !bluetoothMode -> null
                 btLinkUp -> btLinkGame
                 relayLinked -> relayGame
                 else -> btInfo?.platform?.let { fr.jolannrt.aetherplay.net.Game(it, btInfo?.name ?: it, null) }
@@ -123,6 +141,7 @@ class MainActivity : ComponentActivity() {
             val linkPlayer by link.player.collectAsState()
             val player = when {
                 wifiUp -> linkPlayer
+                !bluetoothMode -> 0
                 btLinkUp -> btLinkPlayer
                 relayLinked && relayPlayer > 0 -> relayPlayer
                 else -> btInfo?.player ?: 0
@@ -149,10 +168,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // Reconnect to the last AetherPlay as soon as it is found again.
-            LaunchedEffect(servers) {
+            LaunchedEffect(servers, bluetoothMode) {
                 val last = prefs.getString("server", null)
                 val current = link.status.value
-                if (current is Link.Status.Disconnected || current is Link.Status.Failed) {
+                if (!bluetoothMode && (current is Link.Status.Disconnected || current is Link.Status.Failed)) {
                     servers.firstOrNull { it.name == last }?.let { connect(it) }
                 }
             }
@@ -179,28 +198,29 @@ class MainActivity : ComponentActivity() {
                     dismissButton = { TextButton(onClick = { update = null }) { Text("Plus tard") } },
                 )
             }
-            // One controller per phone: AetherPlay's virtual one when it can create
-            // it (Bluetooth would add an idle player), else the Bluetooth one.
-            val useBluetooth by link.useBluetooth.collectAsState()
-            LaunchedEffect(useBluetooth) {
-                when (useBluetooth) {
-                    false -> hid.stop()
-                    true -> startBluetooth()
-                    null -> {}
+            val padName by link.padName.collectAsState()
+            val padOff by link.padOff.collectAsState()
+            // Straight to the controller once something is connected.
+            // Upright to connect, sideways once the controller shows.
+            LaunchedEffect(showPad) {
+                requestedOrientation = if (showPad) {
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 }
             }
-            // Straight to the controller once something is connected.
-            LaunchedEffect(linkStatus, btStatus) {
-                if (linkStatus is Link.Status.Connected || btStatus is HidGamepad.Status.Connected) showPad = true
+            val btConnected = bluetoothMode && btStatus is HidGamepad.Status.Connected
+            LaunchedEffect(wifiUp, btConnected) {
+                if (wifiUp || btConnected) showPad = true
             }
-
-            val btConnected = btStatus is HidGamepad.Status.Connected
             if (showPad) {
                 val layout = layoutFor(game?.platform, screen = screenSize != null)
                 var tweaks by remember(layout) { mutableStateOf(tweakStore.load(layout)) }
                 PadScreen(
                     layout = layout,
                     player = player,
+                    padName = if (wifiUp) padName else "",
+                    padOff = wifiUp && padOff,
                     wifiInput = wifiInput,
                     notice = relayProblem.takeIf { relayLinked && !wifiUp },
                     backdrop = backdrop,
@@ -214,13 +234,18 @@ class MainActivity : ComponentActivity() {
                     onTweaks = { tweaks = it; tweakStore.save(layout, it) },
                     game = game,
                     bluetooth = btConnected,
-                    wifi = linkStatus is Link.Status.Connected,
+                    wifi = wifiUp,
                     onState = { state -> send(state) },
                     onQuitGame = { if (wifiUp) link.quitGame() else Controller.btLink.quitGame() },
                     onSettings = { showPad = false },
                 )
             } else {
                 ConnectScreen(
+                    mode = mode,
+                    onMode = { m ->
+                        Controller.setMode(m)
+                        if (m == Controller.Mode.BLUETOOTH) startBluetooth()
+                    },
                     servers = servers,
                     link = linkStatus,
                     bluetooth = btStatus,
@@ -247,15 +272,15 @@ class MainActivity : ComponentActivity() {
                     onBtSerial = { Controller.btLink.enabled = it; btSerial = it },
                 )
             }
-        }
+        } }
     }
 
     private fun send(state: PadState) = Controller.send(state)
 
     /** Registers the Bluetooth controller once (not again on every return to the app). */
     private fun startBluetooth(restart: Boolean = false) {
-        // AetherPlay feeds the games through a virtual controller: no Bluetooth one.
-        if (link.useBluetooth.value == false && !restart) return
+        // Wi-Fi chosen: no Bluetooth controller (it would be a second player).
+        if (Controller.mode.value != Controller.Mode.BLUETOOTH) return
         if (restart) hid.stop()
         val missing = btPermissions.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) {

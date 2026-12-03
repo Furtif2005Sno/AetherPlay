@@ -217,6 +217,34 @@ pub fn retroarch(exe: &Path, phones: &[PhoneDevice]) -> Result<usize, String> {
         &[("udev", 2, 3)]
     };
     let mut written = 0;
+    // SDL driver (AetherPlay sets RetroArch's players): the phone's SDL
+    // mapping names it, buttons in SDL's standard order.
+    if !phones.is_empty() {
+        let mut cfg = vec![
+            "input_driver = \"sdl2\"".to_string(),
+            format!("input_device = \"{}\"", crate::controller::PHONE_NAME),
+            "input_device_display_name = \"AetherPlay (Android)\"".into(),
+        ];
+        for (name, i) in [
+            ("a", 1), ("b", 0), ("x", 3), ("y", 2), ("select", 4), ("menu_toggle", 5), ("start", 6), ("l3", 7),
+            ("r3", 8), ("l", 9), ("r", 10), ("up", 11), ("down", 12), ("left", 13), ("right", 14),
+        ] {
+            cfg.push(format!("input_{name}_btn = \"{i}\""));
+        }
+        cfg.push("input_l2_axis = \"+4\"".into());
+        cfg.push("input_r2_axis = \"+5\"".into());
+        for (stick, x, y) in [("l", 0, 1), ("r", 2, 3)] {
+            cfg.push(format!("input_{stick}_x_plus_axis = \"+{x}\""));
+            cfg.push(format!("input_{stick}_x_minus_axis = \"-{x}\""));
+            cfg.push(format!("input_{stick}_y_plus_axis = \"+{y}\""));
+            cfg.push(format!("input_{stick}_y_minus_axis = \"-{y}\""));
+        }
+        let path = dir.join("sdl2").join("AetherPlay_Manette.cfg");
+        if read_lines(&path).as_deref() != Some(&cfg[..]) {
+            write_lines(&path, &cfg)?;
+            written += 1;
+        }
+    }
     for phone in phones {
         let file_name: String = phone.name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
         for (driver, rx, ry) in drivers {
@@ -318,4 +346,22 @@ mod tests {
         );
         assert_eq!(super::xdg_dolphin_config(&p("/tmp/aep/dolphin")), None);
     }
+}
+
+/// RetroArch players set by AetherPlay, in a file passed with
+/// `--appendconfig` (the user's retroarch.cfg is left alone): the SDL
+/// controller driver (same order as AetherPlay's detection), one player per
+/// controller in the player order, and no more players than controllers
+/// (no phantom player, no controller shared by two players).
+pub fn retroarch_players(file: &Path, ports: &[usize]) -> Result<String, String> {
+    let mut cfg = vec![
+        "input_joypad_driver = \"sdl2\"".to_string(),
+        "input_autodetect_enable = \"true\"".to_string(),
+        format!("input_max_users = \"{}\"", ports.len().max(1)),
+    ];
+    for (i, port) in ports.iter().enumerate() {
+        cfg.push(format!("input_player{}_joypad_index = \"{port}\"", i + 1));
+    }
+    write_lines(file, &cfg)?;
+    Ok(format!("RetroArch : {} joueur(s), ports {:?}", ports.len(), ports))
 }

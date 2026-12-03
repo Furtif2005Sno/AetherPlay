@@ -1,6 +1,6 @@
 # AetherPlay ↔ app Android
 
-L'app Android est la manette d'AetherPlay. Une seule app, deux liaisons.
+L'app Android est la manette d'AetherPlay. Une seule app, deux liaisons, mais **une seule active à la fois** : l'utilisateur choisit Wi-Fi ou Bluetooth en haut de l'écran de connexion (Wi-Fi par défaut, choix gardé). En Wi-Fi, la manette Bluetooth, le canal série et le relais sont coupés ; en Bluetooth, la liaison Wi-Fi et la recherche mDNS sont coupées. Les touches ne passent donc jamais par les deux chemins en même temps. L'app s'ouvre en portrait et passe en paysage quand la manette s'affiche (même chose sur iOS, qui n'a que le Wi-Fi).
 
 ## Bluetooth : les touches vers les jeux
 
@@ -51,6 +51,7 @@ Quand le téléphone n'a pas de réseau commun avec l'ordinateur, c'est le serve
 | PC → téléphone | `{"t":"welcome","server":"…","token":"…"}` | appairé ; `token` seulement à la première fois |
 | PC → téléphone | `{"t":"denied","retry":true,"reason":"…"}` | mauvais code |
 | PC → téléphone | `{"t":"player","n":2}` | RetroTogether : numéro de joueur |
+| PC → téléphone | `{"t":"name","n":"Panda Ninja","off":false}` | surnom de la manette et si elle est désactivée dans AetherPlay (Réglages > Manettes) ; renvoyé à chaque changement |
 | PC → téléphone | `{"t":"virtual","ok":true}` | le Wi-Fi peut piloter les jeux (manette virtuelle) |
 | PC → téléphone | `{"t":"game","platform":"snes","name":"…","cover":"<base64>"}` | jeu lancé : disposition de la console |
 | PC → téléphone | `{"t":"idle"}` | retour aux menus |

@@ -7,33 +7,46 @@ struct ConnectView: View {
     @State private var address = ""
     @State private var triedLast = false
 
-    private let accent = Color(argb: 0xFF8B5CF6)
+    // AetherPlay v1 colours.
+    private let bg = Color(argb: 0xFF07070F)
+    private let card = Color.white.opacity(0.07)
+    private let border = Color.white.opacity(0.15)
+    private let brand = LinearGradient(colors: [Color(argb: 0xFF8833EF), Color(argb: 0xFFF97202)], startPoint: .leading, endPoint: .trailing)
 
     var body: some View {
         ZStack {
-            Color(argb: 0xFF0D0B14).ignoresSafeArea()
-            HStack(alignment: .top, spacing: 32) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Image("Logo").resizable().scaledToFit().frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                    Text("AetherPlay").font(.system(size: 26, weight: .heavy))
-                    Text("Manette pour AetherPlay. Le téléphone et l'ordinateur doivent être sur le même réseau Wi-Fi (ou l'ordinateur sur le partage de connexion de l'iPhone).")
-                        .font(.system(size: 13)).foregroundColor(.white.opacity(0.7))
-                    statusLine
-                }
-                .frame(maxWidth: 300)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    if model.link.status == .needPin {
-                        pinForm
-                    } else {
-                        serverList
+            bg.ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        Image("Logo").resizable().scaledToFit().frame(width: 44, height: 44)
+                        (Text("Aether").foregroundColor(.white) + Text("Play").foregroundColor(Color(argb: 0xFFF97202)))
+                            .font(.system(size: 28, weight: .heavy))
                     }
+                    .padding(.top, 8)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "wifi").foregroundColor(Color(argb: 0xFF8833EF))
+                            Text("Wi-Fi").font(.system(size: 20, weight: .bold))
+                        }
+                        Text("Le téléphone et l'ordinateur doivent être sur le même réseau Wi-Fi (ou l'ordinateur sur le partage de connexion de l'iPhone).")
+                            .font(.system(size: 13)).foregroundColor(.white.opacity(0.55))
+                        statusLine
+                        if model.link.status == .needPin {
+                            pinForm
+                        } else {
+                            serverList
+                        }
+                    }
+                    .padding(18)
+                    .background(RoundedRectangle(cornerRadius: 18).fill(card))
+                    .overlay(RoundedRectangle(cornerRadius: 18).stroke(border, lineWidth: 1))
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 48)
-            .padding(.vertical, 24)
         }
         .foregroundColor(.white)
         .onAppear {
@@ -45,12 +58,21 @@ struct ConnectView: View {
         }
     }
 
+    private func brandButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 15, weight: .bold)).foregroundColor(.white)
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(Capsule().fill(brand).opacity(enabled ? 1 : 0.35))
+        }
+        .disabled(!enabled)
+    }
+
     @ViewBuilder private var statusLine: some View {
         switch model.link.status {
         case .connecting:
             HStack { ProgressView(); Text("Connexion…") }.font(.system(size: 13))
         case let .failed(reason):
-            Text(reason).font(.system(size: 13)).foregroundColor(.orange)
+            Text(reason).font(.system(size: 13)).foregroundColor(Color(argb: 0xFFFFB84D))
         default:
             EmptyView()
         }
@@ -70,7 +92,7 @@ struct ConnectView: View {
                     ForEach(model.discovery.servers) { s in
                         Button { model.connect(s) } label: {
                             HStack {
-                                Image(systemName: "desktopcomputer")
+                                Image(systemName: "desktopcomputer").foregroundColor(Color(argb: 0xFF8833EF))
                                 VStack(alignment: .leading) {
                                     Text(s.name).font(.system(size: 15, weight: .semibold))
                                     Text(s.host).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
@@ -79,21 +101,20 @@ struct ConnectView: View {
                                 Image(systemName: "chevron.right")
                             }
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(border, lineWidth: 1))
                         }
                     }
                 }
             }
-            .frame(maxHeight: 160)
+            .frame(maxHeight: 240)
             Text("Ou par adresse").font(.system(size: 13, weight: .semibold))
             HStack {
                 TextField("192.168.1.20", text: $address)
                     .keyboardType(.numbersAndPunctuation).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
-                Button("Se connecter") { model.connect(address: address) }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(accent))
-                    .disabled(address.isEmpty)
+                    .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(border, lineWidth: 1))
+                brandButton("Connexion", enabled: !address.isEmpty) { model.connect(address: address) }
             }
         }
     }
@@ -106,18 +127,16 @@ struct ConnectView: View {
             HStack {
                 TextField("123456", text: $pin)
                     .keyboardType(.numberPad).font(.system(size: 24, weight: .bold, design: .monospaced))
-                    .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+                    .padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(border, lineWidth: 1))
                     .onChange(of: pin) { v in
                         let digits = String(v.filter(\.isNumber).prefix(6))
                         if digits != v { pin = digits }
                     }
-                Button("Valider") {
+                brandButton("Valider", enabled: pin.count == 6) {
                     model.link.sendPin(pin)
                     pin = ""
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(accent))
-                .disabled(pin.count != 6)
             }
             Button("Annuler") { model.link.disconnect() }.foregroundColor(.white.opacity(0.7))
         }

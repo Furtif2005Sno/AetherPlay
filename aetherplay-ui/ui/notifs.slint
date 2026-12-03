@@ -1,0 +1,175 @@
+// Notifications dropdown, under the bell of the top bar. Rows: icon of the
+// kind, title, text, unread dot; "Rejoindre" on invitations; "Tout effacer"
+// at the bottom (index = rows.length). Clicked outside: closed (-1).
+import { Theme } from "theme.slint";
+import { KindBadge } from "parts.slint";
+
+export struct NotifRow {
+    title: string,
+    body: string,
+    kind: int,
+    unread: bool,
+    invite: bool,
+}
+
+export component NotifMenu inherits Rectangle {
+    in property <[NotifRow]> rows;
+    in property <int> fidx;
+    in property <length> scroll;
+    // Bell centre (window coordinates) and top of the panel.
+    in property <length> anchor-x;
+    in property <length> top;
+    callback clicked(int);
+    callback hovered(int);
+
+    property <length> row-h: 78px;
+    property <int> unread-count: 0;
+
+    TouchArea { clicked => { root.clicked(-1); } }
+
+    panel := Rectangle {
+        width: 400px;
+        x: clamp(root.anchor-x - self.width + 46px, 12px, root.width - self.width - 12px);
+        y: root.top + 10px;
+        height: 58px + list.height + (root.rows.length > 0 ? 54px : 6px);
+        border-radius: 18px;
+        background: #11111af8;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000d0;
+        opacity: 0;
+        property <length> drop: -8px;
+        init => { self.opacity = 1; self.drop = 0; }
+        animate opacity { duration: 160ms; }
+        animate drop { duration: 220ms; easing: ease-out; }
+        transform-origin: { x: self.width - 46px, y: 0 };
+        // Swallow clicks on the panel itself.
+        TouchArea { }
+
+        Text {
+            x: 20px;
+            y: 18px + panel.drop;
+            text: "Notifications";
+            color: Theme.text;
+            font-size: 17px;
+            font-weight: 800;
+        }
+        Rectangle { x: 0; y: 56px; height: 1px; background: Theme.border; }
+
+        list := Flickable {
+            x: 0;
+            y: 58px + panel.drop;
+            width: parent.width;
+            height: root.rows.length == 0 ? 74px : min(440px, root.rows.length * root.row-h + 6px);
+            interactive: false;
+            content-height: root.rows.length * root.row-h + 6px;
+            content-y: -min(root.scroll, max(0px, self.content-height - self.height));
+            animate content-y { duration: 160ms; easing: ease-out; }
+            if root.rows.length == 0: Text {
+                width: parent.width;
+                height: 74px;
+                text: "Aucune notification";
+                color: Theme.text-dim;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            for r[i] in root.rows: Rectangle {
+                property <bool> f: root.fidx == i;
+                x: 8px;
+                y: 6px + i * root.row-h;
+                width: parent.width - 16px;
+                height: root.row-h - 6px;
+                border-radius: 12px;
+                background: f ? #ffffff14 : ta.has-hover ? #ffffff0c : transparent;
+                border-width: f ? 1px : 0;
+                border-color: Theme.violet;
+                animate background { duration: 120ms; }
+                KindBadge { x: 12px; kind: r.kind; }
+                Text {
+                    x: 62px;
+                    y: 12px;
+                    width: parent.width - 62px - (r.invite ? 96px : 30px);
+                    text: r.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: r.unread ? 800 : 600;
+                    overflow: elide;
+                }
+                Text {
+                    x: 62px;
+                    y: 32px;
+                    width: parent.width - 62px - 16px;
+                    height: 32px;
+                    text: r.body;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+                if r.invite: Rectangle {
+                    x: parent.width - self.width - 12px;
+                    y: 9px;
+                    width: jt.preferred-width + 18px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: #F9720233;
+                    border-width: 1px;
+                    border-color: #F9720299;
+                    jt := Text { text: "Rejoindre ›"; color: #ffb36b; font-size: 11px; font-weight: 800; }
+                }
+                if r.unread && !r.invite: Rectangle {
+                    x: parent.width - 20px;
+                    y: 17px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.orange;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: #F97202aa;
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clicked(i); }
+                    changed has-hover => { if self.has-hover { root.hovered(i); } }
+                }
+            }
+        }
+
+        if root.rows.length > 0: Rectangle {
+            property <bool> f: root.fidx == root.rows.length;
+            y: panel.height - 54px;
+            height: 54px;
+            Rectangle { y: 0; height: 1px; background: Theme.border; }
+            Rectangle {
+                width: ct.preferred-width + 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: f ? #ffffff1c : cta.has-hover ? #ffffff10 : transparent;
+                border-width: f ? 2px : 0;
+                border-color: white;
+                ct := Text { text: "Tout effacer"; color: f || cta.has-hover ? Theme.text : Theme.text-dim; font-size: 13px; font-weight: 700; }
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clicked(root.rows.length); }
+                    changed has-hover => { if self.has-hover { root.hovered(root.rows.length); } }
+                }
+            }
+        }
+    }
+    // Little tip pointing at the bell.
+    Path {
+        x: clamp(root.anchor-x - 8px, panel.x + 16px, panel.x + panel.width - 32px);
+        y: panel.y - 7px;
+        width: 16px;
+        height: 8px;
+        viewbox-width: 16;
+        viewbox-height: 8;
+        fill: #11111af8;
+        stroke: Theme.border-strong;
+        stroke-width: 1px;
+        opacity: panel.opacity;
+        commands: "M 0 8.5 L 8 0.5 L 16 8.5";
+    }
+}

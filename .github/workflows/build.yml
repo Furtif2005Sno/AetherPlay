@@ -147,6 +147,47 @@ jobs:
             ${{ matrix.installer }}
             ${{ matrix.updater }}
 
+  # v1 native interface (Slint): tests and release build on each system; the
+  # program is kept as an artifact (not in the installers yet).
+  ui-v1:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+            bin: aetherplay-ui/target/release/aetherplay-ui.exe
+          - os: macos-latest
+            name: macos-arm64
+            bin: aetherplay-ui/target/release/aetherplay-ui
+          - os: ubuntu-22.04
+            name: linux-x64
+            bin: aetherplay-ui/target/release/aetherplay-ui
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libudev-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: aetherplay-ui
+
+      - run: cargo test --manifest-path aetherplay-ui/Cargo.toml
+
+      - run: cargo build --release --manifest-path aetherplay-ui/Cargo.toml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aetherplay-ui-${{ matrix.name }}
+          if-no-files-found: error
+          path: ${{ matrix.bin }}
+
   android:
     runs-on: ubuntu-latest
     defaults:

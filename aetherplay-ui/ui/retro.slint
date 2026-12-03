@@ -1,0 +1,110 @@
+// Launch progress bars styled by console era (same idea as the web version):
+// 0 = 8-bit, 1 = 16-bit, 2 = 32/64-bit (XP compact capsule),
+// 3 = 2000s (Win7 glossy bar, no window chrome), 4 = modern (brand gradient).
+import { Theme } from "theme.slint";
+
+export component RetroBar inherits Rectangle {
+    in property <int> era: 4;
+    in property <float> progress: 0;
+    in property <bool> indeterminate: false;
+    property <duration> t: animation-tick();
+    // Sliding chunk for unknown progress (0..1 position).
+    property <float> slide: mod(t / 1600ms, 1.0);
+    height: era == 0 ? 22px : era == 1 ? 18px : era == 2 ? 18px : era == 3 ? 20px : 10px;
+
+    // 8-bit: chunky square blocks, black frame, no rounding.
+    if era == 0: Rectangle {
+        background: #000000;
+        border-width: 3px;
+        border-color: #FFFFFF;
+        HorizontalLayout {
+            padding: 5px;
+            spacing: 3px;
+            for i in 12: Rectangle {
+                background: root.indeterminate
+                    ? (abs(i / 12 - root.slide) < 0.15 ? #FFFFFF : transparent)
+                    : (i < root.progress * 12 ? #FFFFFF : transparent);
+            }
+        }
+    }
+    // 16-bit: segmented blue/teal gradient blocks.
+    if era == 1: Rectangle {
+        background: #0b0b2a;
+        border-radius: 3px;
+        border-width: 2px;
+        border-color: #6a6ad8;
+        HorizontalLayout {
+            padding: 3px;
+            spacing: 2px;
+            for i in 24: Rectangle {
+                border-radius: 1px;
+                background: (root.indeterminate ? abs(i / 24 - root.slide) < 0.12 : i < root.progress * 24)
+                    ? @linear-gradient(180deg, #9ff 0%, #39f 60%, #13a 100%) : #1a1a44;
+            }
+        }
+    }
+    // 32/64-bit: Windows XP compact capsule with green blocks.
+    if era == 2: Rectangle {
+        border-radius: self.height / 2;
+        background: @linear-gradient(180deg, #e8e8e8 0%, #ffffff 50%, #d6d6d6 100%);
+        border-width: 1px;
+        border-color: #7a7a7a;
+        clip: true;
+        Rectangle {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 6px;
+            clip: true;
+            HorizontalLayout {
+                x: root.indeterminate ? (parent.width + 60px) * root.slide - 60px : 0;
+                width: root.indeterminate ? 60px : parent.width * root.progress;
+                spacing: 2px;
+                alignment: start;
+                for i in 60: Rectangle {
+                    width: 8px;
+                    border-radius: 1px;
+                    background: @linear-gradient(180deg, #c8f5c0 0%, #3cc23c 45%, #1f9d1f 100%);
+                }
+            }
+        }
+    }
+    // 2000s: Windows 7 glossy bar with a travelling shine.
+    if era == 3: Rectangle {
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: #8a8a8a;
+        background: @linear-gradient(180deg, #f3f3f3 0%, #dcdcdc 50%, #cfcfcf 51%, #e6e6e6 100%);
+        clip: true;
+        Rectangle {
+            x: root.indeterminate ? (parent.width + self.width) * root.slide - self.width : 1px;
+            y: 1px;
+            height: parent.height - 2px;
+            width: root.indeterminate ? parent.width * 0.3 : (parent.width - 2px) * root.progress;
+            border-radius: 2px;
+            background: @linear-gradient(180deg, #a6f08f 0%, #4fd12b 48%, #2fb30f 52%, #6be04a 100%);
+            Rectangle {
+                height: parent.height / 2;
+                y: 0;
+                background: #ffffff40;
+            }
+            Rectangle {
+                width: 80px;
+                x: (parent.width + 80px) * mod(root.t / 2200ms, 1.0) - 80px;
+                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff90 50%, #ffffff00 100%);
+            }
+        }
+    }
+    // Modern: thin rounded bar, brand gradient with glow.
+    if era >= 4: Rectangle {
+        border-radius: self.height / 2;
+        background: #ffffff1c;
+        clip: true;
+        Rectangle {
+            x: root.indeterminate ? (parent.width + self.width) * root.slide - self.width : 0;
+            width: root.indeterminate ? parent.width * 0.35 : parent.width * root.progress;
+            border-radius: parent.border-radius;
+            background: Theme.brand;
+            animate width { duration: 200ms; }
+        }
+    }
+}

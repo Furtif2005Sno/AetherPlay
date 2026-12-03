@@ -1,0 +1,535 @@
+import { Theme } from "theme.slint";
+
+export struct Tile {
+    id: int,
+    title: string,
+    subtitle: string,
+    image: image,
+    has-image: bool,
+    playable: bool,
+    // Download badge under the pin: 0 none, 1 not downloaded (dotted
+    // circle), 2 on this device (blue, glowing), 3 downloading.
+    local: int,
+    // Position in the full list (virtualized grids only hold what is seen).
+    index: int,
+}
+
+export struct KbKey {
+    label: string,
+    row: int,
+    col: float,
+    w: float,
+}
+
+// Where the focused console icon is on screen: the console page's morph
+// starts from there.
+export global Morph {
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> size: 86px;
+}
+
+export struct ToastView {
+    id: int,
+    title: string,
+    body: string,
+    kind: int,
+}
+
+export struct Hint {
+    button: string,
+    label: string,
+}
+
+// Animated GPU background: slow violet/orange light blobs over the navy of
+// the logo (switched off with the "effects" setting).
+export component Background inherits Rectangle {
+    // Cover of the focused game, pre-blurred in Rust, cross-faded between two
+    // layers like RomM, with a very slow drift (zoom + pan).
+    in property <image> art-a;
+    in property <image> art-b;
+    in property <int> art-active;
+    in property <bool> art-on;
+    property <duration> t: Theme.effects ? animation-tick() : 0ms;
+    background: Theme.bg;
+    clip: true;
+    for layer in 2: Image {
+        source: layer == 0 ? root.art-a : root.art-b;
+        image-fit: cover;
+        image-rendering: smooth;
+        property <float> zoom: 1.12 + 0.05 * sin(360deg * root.t / 60s + layer * 90deg);
+        width: root.width * self.zoom;
+        height: root.height * self.zoom;
+        x: (root.width - self.width) / 2 + root.width * 0.025 * sin(360deg * root.t / 75s);
+        y: (root.height - self.height) / 2 + root.height * 0.02 * cos(360deg * root.t / 90s);
+        opacity: root.art-on && root.art-active == layer ? 1.0 : 0;
+        animate opacity { duration: 900ms; easing: ease-in-out; }
+    }
+    // Keeps text readable over the art (darker at the top and bottom bars).
+    Rectangle {
+        background: @linear-gradient(180deg, #07070f80 0%, #07070f26 35%, #07070f40 70%, #07070fb3 100%);
+    }
+    if !Theme.high-contrast: Rectangle {
+        x: parent.width * (0.18 + 0.10 * sin(360deg * root.t / 45s)) - self.width / 2;
+        y: -self.height * (0.50 + 0.06 * cos(360deg * root.t / 38s));
+        width: parent.width * 1.1;
+        height: self.width * 0.9;
+        background: @radial-gradient(circle, #8833EF30 0%, #8833EF10 45%, #8833EF00 70%);
+        opacity: root.art-on ? 0.25 : 1;
+        animate opacity { duration: 900ms; }
+    }
+    if !Theme.high-contrast: Rectangle {
+        x: parent.width * (0.85 + 0.10 * cos(360deg * root.t / 52s)) - self.width / 2;
+        y: parent.height - self.height * (0.40 + 0.06 * sin(360deg * root.t / 41s));
+        width: parent.width * 0.9;
+        height: self.width * 0.9;
+        background: @radial-gradient(circle, #F972021f 0%, #F972020a 45%, #F9720200 70%);
+        opacity: root.art-on ? 0.25 : 1;
+        animate opacity { duration: 900ms; }
+    }
+}
+
+// Focus ring: brand gradient halo around a focused element.
+component FocusRing inherits Rectangle {
+    in property <bool> on;
+    in property <length> r;
+    x: -4px;
+    y: -4px;
+    border-radius: self.r + 4px;
+    background: Theme.brand-diag;
+    opacity: on ? 1 : 0;
+    drop-shadow-blur: on ? 18px : 0;
+    drop-shadow-color: #8833EF66;
+    animate opacity { duration: Theme.focus-time; }
+}
+
+// Platform tile: console artwork + name + game count, green "playable" pin.
+export component PlatformTile inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> focused;
+    callback clicked;
+    callback hovered;
+    width: 160px;
+    height: 170px;
+    transform-scale: focused ? 1.08 : 1.0;
+    animate transform-scale { duration: Theme.focus-time; easing: ease-out; }
+    function remember() {
+        Morph.x = icon.absolute-position.x;
+        Morph.y = icon.absolute-position.y;
+        Morph.size = icon.width;
+    }
+    changed focused => { if self.focused { self.remember(); } }
+    FocusRing { on: root.focused; r: Theme.radius; width: parent.width + 8px; height: parent.height + 8px; }
+    Rectangle {
+        border-radius: Theme.radius;
+        // Smoky glass: dark, with a wide soft shadow so the tile stands out
+        // over the cover backdrop.
+        background: root.focused ? #1c1c28b3 : #0e0e1680;
+        border-width: 1px;
+        border-color: root.focused ? Theme.border-strong : Theme.border;
+        drop-shadow-blur: 22px;
+        drop-shadow-color: #00000066;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            alignment: center;
+            Rectangle {
+                height: 86px;
+                icon := Image {
+                    source: root.tile.image;
+                    width: 86px;
+                    height: 86px;
+                    image-fit: contain;
+                    visible: root.tile.has-image;
+                }
+                Text {
+                    visible: !root.tile.has-image;
+                    text: root.tile.title;
+                    color: Theme.text-dim;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            Text {
+                text: root.tile.title;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                text: root.tile.subtitle;
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+            }
+        }
+        if root.tile.playable: Rectangle {
+            x: parent.width - 26px;
+            y: 8px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: #3fb950;
+            drop-shadow-blur: 6px;
+            drop-shadow-color: #2ecc7188;
+            Path {
+                width: 8px;
+                height: 9px;
+                x: 6px;
+                fill: white;
+                commands: "M 0 0 L 8 4.5 L 0 9 Z";
+            }
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.remember(); root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+}
+
+// Download badge of a game cover.
+export component DlBadge inherits Rectangle {
+    in property <int> state;
+    width: 18px;
+    height: 18px;
+    if root.state == 1: Rectangle {
+        border-radius: 9px;
+        background: #00000066;
+        for i in 12: Rectangle {
+            x: 8px + 7.5px * cos(i * 30deg);
+            y: 8px + 7.5px * sin(i * 30deg);
+            width: 2px;
+            height: 2px;
+            border-radius: 1px;
+            background: #ffffffc0;
+        }
+    }
+    if root.state >= 2: Rectangle {
+        border-radius: 9px;
+        background: root.state == 2 ? #2f81f7 : Theme.violet;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: root.state == 2 ? #2f81f7d0 : #8833efb0;
+        Path {
+            width: 10px;
+            height: 10px;
+            fill: white;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z";
+        }
+    }
+}
+
+// Game cover card (2:3) with title under it.
+export component CoverCard inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> focused;
+    callback clicked;
+    callback hovered;
+    width: 150px;
+    height: 250px;
+    transform-scale: focused ? 1.07 : 1.0;
+    transform-origin: { x: self.width / 2, y: 105px };
+    animate transform-scale { duration: Theme.focus-time; easing: ease-out; }
+    Rectangle {
+        y: 0;
+        height: 210px;
+        FocusRing { on: root.focused; r: 10px; width: parent.width + 8px; height: parent.height + 8px; }
+        Rectangle {
+            border-radius: 10px;
+            background: Theme.surface;
+            clip: true;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+            Image {
+                source: root.tile.image;
+                width: parent.width;
+                height: parent.height;
+                image-fit: cover;
+                visible: root.tile.has-image;
+            }
+            Text {
+                visible: !root.tile.has-image;
+                text: root.tile.title;
+                color: Theme.text-dim;
+                font-size: 14px;
+                width: parent.width - 16px;
+                x: 8px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if root.tile.playable: Rectangle {
+            x: parent.width - 24px;
+            y: 6px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: #3fb950;
+            Path { width: 7px; height: 8px; x: 6px; fill: white; commands: "M 0 0 L 7 4 L 0 8 Z"; }
+        }
+        if root.tile.local > 0: DlBadge {
+            x: parent.width - 24px;
+            y: root.tile.playable ? 30px : 6px;
+            state: root.tile.local;
+        }
+    }
+    Text {
+        y: 218px;
+        width: parent.width;
+        text: root.tile.title;
+        color: root.focused ? Theme.text : Theme.text-dim;
+        font-size: 12px;
+        font-weight: root.focused ? 700 : 500;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        y: 234px;
+        width: parent.width;
+        text: root.tile.subtitle;
+        color: Theme.text-muted;
+        font-size: 10px;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+}
+
+// Controller glyph (Xbox layout; PlayStation/Nintendo glyphs later).
+export component Glyph inherits Rectangle {
+    in property <string> button;
+    width: button.character-count > 1 ? 34px : 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: #ffffff1f;
+    border-width: 1px;
+    border-color: #ffffff30;
+    Text {
+        text: root.button;
+        color: root.button == "A" ? #4ade80 : root.button == "B" ? #ff6b6b : root.button == "X" ? #93c5fd : root.button == "Y" ? #fbbf24 : #ffffffd4;
+        font-size: 12px;
+        font-weight: 800;
+    }
+}
+
+export component HintBar inherits Rectangle {
+    // Floating bubble with the controller hints (as in the 0.8 versions),
+    // over a large smoky shadow so it reads on any cover.
+    in property <[Hint]> hints;
+    height: 72px;
+    bubble := Rectangle {
+        width: min(row.preferred-width, root.width - 48px);
+        height: 44px;
+        x: root.width - self.width - 24px;
+        y: (root.height - self.height) / 2;
+        border-radius: 22px;
+        background: #0b0b12e6;
+        border-width: 1px;
+        border-color: #ffffff1f;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000e0;
+        clip: true;
+        row := HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 18px;
+            spacing: 18px;
+            for h in root.hints: HorizontalLayout {
+                spacing: 7px;
+                Rectangle {
+                    width: g.width;
+                    g := Glyph { button: h.button; }
+                }
+                Text { text: h.label; color: Theme.text-dim; font-size: 13px; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
+// Small battery gauge (level -1 = unknown).
+export component BatteryIcon inherits Rectangle {
+    in property <int> level;
+    in property <bool> charging;
+    width: 24px;
+    height: 12px;
+    Rectangle {
+        width: 21px;
+        x: 0;
+        border-width: 1.5px;
+        border-color: root.level >= 0 && root.level <= 20 && !root.charging ? #ff5050 : #ffffffb0;
+        border-radius: 3px;
+        Rectangle {
+            x: 2.5px;
+            width: (parent.width - 5px) * max(0, root.level) / 100;
+            height: parent.height - 5px;
+            border-radius: 1px;
+            background: root.charging ? #3fb950 : root.level <= 20 ? #ff5050 : #ffffff;
+        }
+    }
+    Rectangle { x: 21px; width: 2.5px; height: 5px; border-radius: 1px; background: #ffffffb0; }
+    if root.charging: Path {
+        width: 8px; height: 11px; x: 6.5px; fill: #07070f;
+        commands: "M 5 0 L 0 6 L 3.5 6 L 2.5 11 L 8 4.5 L 4.5 4.5 Z";
+    }
+}
+
+export component PadIcon inherits Path {
+    width: 22px;
+    height: 15px;
+    fill: #ffffffd4;
+    viewbox-width: 24;
+    viewbox-height: 16;
+    commands: "M 6 0 L 18 0 C 22 0 24 5 24 10 C 24 14 22 16 20 16 C 18 16 17 14 15.5 12 L 8.5 12 C 7 14 6 16 4 16 C 2 16 0 14 0 10 C 0 5 2 0 6 0 Z M 5 4 L 5 6 L 3 6 L 3 8 L 5 8 L 5 10 L 7 10 L 7 8 L 9 8 L 9 6 L 7 6 L 7 4 Z M 17 4 A 1.2 1.2 0 1 0 17 6.4 A 1.2 1.2 0 1 0 17 4 Z M 19.5 6.6 A 1.2 1.2 0 1 0 19.5 9 A 1.2 1.2 0 1 0 19.5 6.6 Z";
+}
+
+export component LinkIcon inherits Path {
+    in property <bool> on;
+    width: 20px;
+    height: 15px;
+    viewbox-width: 24;
+    viewbox-height: 18;
+    stroke: on ? #ffffffd4 : #ff5050;
+    stroke-width: 2.4px;
+    fill: transparent;
+    commands: on
+        ? "M 1 6 C 7 0 17 0 23 6 M 5 10 C 9 6 15 6 19 10 M 9 14 C 11 12.5 13 12.5 15 14"
+        : "M 1 6 C 7 0 17 0 23 6 M 5 10 C 9 6 15 6 19 10 M 9 14 C 11 12.5 13 12.5 15 14 M 3 1 L 21 17";
+}
+
+// Fullscreen / windowed toggle (corners out = go fullscreen).
+export component FullscreenIcon inherits Path {
+    in property <bool> on;
+    width: 17px;
+    height: 17px;
+    viewbox-width: 18;
+    viewbox-height: 18;
+    stroke: #ffffffd4;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: on
+        ? "M 6 1 L 6 6 L 1 6 M 12 1 L 12 6 L 17 6 M 6 17 L 6 12 L 1 12 M 12 17 L 12 12 L 17 12"
+        : "M 1 6 L 1 1 L 6 1 M 12 1 L 17 1 L 17 6 M 1 12 L 1 17 L 6 17 M 17 12 L 17 17 L 12 17";
+}
+
+// Settings (gear).
+export component GearIcon inherits Path {
+    width: 19px;
+    height: 19px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: #ffffffd4;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M 12 8.5 A 3.5 3.5 0 1 0 12 15.5 A 3.5 3.5 0 1 0 12 8.5 Z M 10.3 2 L 13.7 2 L 14.2 4.6 L 16.4 5.6 L 18.6 4.1 L 21 6.5 L 19.5 8.7 L 20.4 10.9 L 23 11.3 L 23 12.7 L 20.4 13.1 L 19.5 15.3 L 21 17.5 L 18.6 19.9 L 16.4 18.4 L 14.2 19.4 L 13.7 22 L 10.3 22 L 9.8 19.4 L 7.6 18.4 L 5.4 19.9 L 3 17.5 L 4.5 15.3 L 3.6 13.1 L 1 12.7 L 1 11.3 L 3.6 10.9 L 4.5 8.7 L 3 6.5 L 5.4 4.1 L 7.6 5.6 L 9.8 4.6 Z";
+}
+
+// Notifications (bell).
+export component BellIcon inherits Path {
+    width: 18px;
+    height: 19px;
+    viewbox-width: 22;
+    viewbox-height: 24;
+    stroke: #ffffffd4;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M 11 2 C 6.5 2 4 5.5 4 9.5 L 4 15 L 2 18 L 20 18 L 18 15 L 18 9.5 C 18 5.5 15.5 2 11 2 Z M 8 20.5 C 8.6 22 9.7 22.8 11 22.8 C 12.3 22.8 13.4 22 14 20.5";
+}
+
+// A toast: slides in from the right and fades. An icon badge tells the kind:
+// 0 info, 1 error, 2 invitation, 3 save sent, 4 save restored, 5 download
+// done, 6 save conflict.
+// Round icon badge of a notification kind (see Toast).
+export component KindBadge inherits Rectangle {
+    in property <int> kind;
+    property <color> accent: kind == 1 ? #ff5a5a
+        : kind == 2 ? #F97202
+        : kind == 3 || kind == 4 ? #3b8cff
+        : kind == 5 ? #2fc46b
+        : kind == 6 ? #f5b014
+        : #9a4cf5;
+    width: 38px;
+    height: 38px;
+    border-radius: self.width / 2;
+    background: accent.transparentize(0.82);
+    border-width: 1px;
+    border-color: accent.transparentize(0.45);
+    drop-shadow-blur: 14px;
+    drop-shadow-color: accent.transparentize(0.65);
+    Path {
+        width: root.width * 0.53;
+        height: root.width * 0.53;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.accent;
+        stroke-width: 2.2px;
+        stroke-line-cap: round;
+        fill: transparent;
+        commands: root.kind == 1 ? "M 12 5 L 12 14 M 12 18.5 L 12 18.6"
+            : root.kind == 2 ? "M 7 7.5 L 17 7.5 C 20 7.5 22 10.5 22 14.5 C 22 18 19.8 19 18.2 17.4 L 15.8 15 L 8.2 15 L 5.8 17.4 C 4.2 19 2 18 2 14.5 C 2 10.5 4 7.5 7 7.5 Z M 7.5 9.8 L 7.5 12.8 M 6 11.3 L 9 11.3 M 16 10.3 L 16 10.4 M 18 12.3 L 18 12.4"
+            : root.kind == 3 ? "M 7 18 C 4.2 18 2 16 2 13.4 C 2 10.9 4 9 6.5 9.2 C 7.4 6.5 9.8 4.8 12.5 4.8 C 16 4.8 18.6 7.4 18.8 10.8 C 20.7 11 22 12.6 22 14.5 C 22 16.5 20.5 18 18.5 18 M 12 20.5 L 12 12 M 9 15 L 12 12 L 15 15"
+            : root.kind == 4 ? "M 7 18 C 4.2 18 2 16 2 13.4 C 2 10.9 4 9 6.5 9.2 C 7.4 6.5 9.8 4.8 12.5 4.8 C 16 4.8 18.6 7.4 18.8 10.8 C 20.7 11 22 12.6 22 14.5 C 22 16.5 20.5 18 18.5 18 M 12 11.5 L 12 20 M 9 17 L 12 20 L 15 17"
+            : root.kind == 5 ? "M 5 12.5 L 10 17.5 L 19 7"
+            : root.kind == 6 ? "M 4 8 L 19 8 M 16 5 L 19 8 L 16 11 M 20 16 L 5 16 M 8 13 L 5 16 L 8 19"
+            : "M 12 11 L 12 17.5 M 12 6.8 L 12 6.9";
+    }
+}
+
+export component Toast inherits Rectangle {
+    in property <ToastView> data;
+    property <color> accent: data.kind == 1 ? #ff5a5a
+        : data.kind == 2 ? #F97202
+        : data.kind == 3 || data.kind == 4 ? #3b8cff
+        : data.kind == 5 ? #2fc46b
+        : data.kind == 6 ? #f5b014
+        : #9a4cf5;
+    // Text width set here: wrapped text then measures its real height.
+    property <length> tw: root.width - 14px - 38px - 12px - 16px;
+    width: 360px;
+    height: max(38px, title.preferred-height + (root.data.body != "" ? body.preferred-height + 3px : 0)) + 26px;
+    border-radius: 14px;
+    background: #101018f2;
+    border-width: 1px;
+    border-color: accent.transparentize(0.6);
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #000000c0;
+    opacity: 0;
+    property <length> shift: 40px;
+    init => { self.opacity = 1; self.shift = 0; }
+    animate opacity { duration: 220ms; }
+    animate shift { duration: 280ms; easing: ease-out; }
+    KindBadge {
+        x: 14px + root.shift;
+        y: 13px;
+        kind: root.data.kind;
+    }
+    title := Text {
+        x: 14px + 38px + 12px + root.shift;
+        y: 13px;
+        width: root.tw;
+        text: root.data.title;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 700;
+        wrap: word-wrap;
+    }
+    body := Text {
+        x: title.x;
+        y: title.y + title.preferred-height + 3px;
+        width: root.tw;
+        visible: root.data.body != "";
+        text: root.data.body;
+        color: Theme.text-dim;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}

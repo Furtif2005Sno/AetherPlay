@@ -42,6 +42,9 @@ struct Shared {
 struct Phone {
     id: u64,
     name: String,
+    /// Stable key (pads.rs) and fun name; empty key for Bluetooth links.
+    key: String,
+    fun: String,
     /// Player number shown on the phone: 1, 2, 3…
     player: u8,
 }
@@ -49,13 +52,25 @@ struct Phone {
 static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Registers a phone under the lowest free player number.
-fn join(name: &str) -> Phone {
+fn join(name: &str, key: String, fun: String) -> Phone {
     let mut phones = SHARED.phones.lock().expect("phones");
     let player = (1..=u8::MAX).find(|n| phones.iter().all(|p| p.player != *n)).unwrap_or(u8::MAX);
-    let phone = Phone { id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed), name: name.to_string(), player };
+    let phone = Phone { id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed), name: name.to_string(), key, fun, player };
     phones.push(phone.clone());
     phones.sort_by_key(|p| p.player);
     phone
+}
+
+/// Connected phones (Wi-Fi / web): key, fun name, player, device name.
+pub fn connected() -> Vec<(String, String, u8, String)> {
+    SHARED
+        .phones
+        .lock()
+        .expect("phones")
+        .iter()
+        .filter(|p| !p.key.is_empty())
+        .map(|p| (p.key.clone(), p.fun.clone(), p.player, p.name.clone()))
+        .collect()
 }
 
 fn leave(id: u64) {
@@ -120,7 +135,7 @@ pub fn subscribe() -> broadcast::Receiver<String> {
 
 /// A phone linked over Bluetooth takes a player number like a Wi-Fi one.
 pub fn bluetooth_join(name: &str) -> (u64, u8) {
-    let p = join(&format!("{name} (Bluetooth)"));
+    let p = join(&format!("{name} (Bluetooth)"), String::new(), String::new());
     (p.id, p.player)
 }
 
@@ -307,7 +322,7 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
     let send = |v: Value| Message::text(v.to_string());
 
     // Pairing: a known token, or the code shown in AetherPlay.
-    let name = loop {
+    let (name, key) = loop {
         // The phone pings every few seconds: wait for the code past those.
         let text = match rx.next().await {
             Some(Ok(Message::Text(text))) => text,
@@ -320,9 +335,9 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
         }
         let name = msg["name"].as_str().unwrap_or("Android").chars().take(60).collect::<String>();
         let mut cfg = config::load(app);
-        if msg["token"].as_str().is_some_and(|t| cfg.phones.contains_key(t)) {
+        if let Some(t) = msg["token"].as_str().filter(|t| cfg.phones.contains_key(*t)) {
             tx.send(send(json!({ "t": "welcome", "server": host_name() }))).await.map_err(|e| e.to_string())?;
-            break name;
+            break (name, crate::pads::phone_key(t));
         }
         match msg["pin"].as_str() {
             Some(pin) if pin == SHARED.pin => {
@@ -330,16 +345,19 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
                 cfg.phones.insert(t.clone(), name.clone());
                 config::save(app, &cfg)?;
                 tx.send(send(json!({ "t": "welcome", "server": host_name(), "token": t }))).await.map_err(|e| e.to_string())?;
-                break name;
+                break (name, crate::pads::phone_key(&t));
             }
             Some(_) => tx.send(send(json!({ "t": "denied", "retry": true, "reason": "Code incorrect" }))).await,
             None => tx.send(send(json!({ "t": "pin" }))).await,
         }
         .map_err(|e| e.to_string())?;
     };
-    let me = join(&name);
-    shell::log(app, &format!("manette Android connectée : {name} (joueur {})", me.player));
+    let mut fun = crate::pads::fun_name(app, &key);
+    let me = join(&name, key.clone(), fun.clone());
+    let mut off = crate::pads::is_off(app, &key);
+    shell::log(app, &format!("manette Android connectée : {name} « {fun} » (joueur {}){}", me.player, if off { ", désactivée" } else { "" }));
     tx.send(send(json!({ "t": "player", "n": me.player }))).await.map_err(|e| e.to_string())?;
+    tx.send(send(json!({ "t": "name", "n": fun, "off": off }))).await.map_err(|e| e.to_string())?;
 
     let mut events = SHARED.events.subscribe();
     let mut frames = SHARED.frames.subscribe();
@@ -351,10 +369,11 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
     }
     // One game controller per phone: a virtual one when this computer can
     // create it (players then get ports in order), else the phone's Bluetooth.
-    let virtual_ok = pads_add(me.id, me.player);
-    tx.send(send(json!({ "t": "virtual", "ok": virtual_ok }))).await.map_err(|e| e.to_string())?;
-    tx.send(send(json!({ "t": "route", "bluetooth": !virtual_ok }))).await.map_err(|e| e.to_string())?;
-    if !virtual_ok {
+    // Turned off in the settings: no controller in games at all.
+    let virtual_ok = !off && pads_add(me.id, me.player);
+    tx.send(send(json!({ "t": "virtual", "ok": virtual_ok || off }))).await.map_err(|e| e.to_string())?;
+    tx.send(send(json!({ "t": "route", "bluetooth": !virtual_ok && !off }))).await.map_err(|e| e.to_string())?;
+    if !virtual_ok && !off {
         shell::log(app, "manette Android : pas de manette virtuelle, Bluetooth nécessaire pour les jeux");
     }
     let mut last_try = std::time::Instant::now();
@@ -368,6 +387,23 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
                     if let Some(p) = player_of(me.id).filter(|p| *p != shown_player) {
                         shown_player = p;
                         tx.send(send(json!({ "t": "player", "n": p }))).await.map_err(|e| e.to_string())?;
+                    }
+                    // Renamed, turned off / on from the settings while connected.
+                    let now_fun = crate::pads::fun_name(app, &key);
+                    if now_fun != fun {
+                        fun = now_fun;
+                        tx.send(send(json!({ "t": "name", "n": fun, "off": off }))).await.map_err(|e| e.to_string())?;
+                    }
+                    let now_off = crate::pads::is_off(app, &key);
+                    if now_off != off {
+                        off = now_off;
+                        if off {
+                            pads_remove(me.id);
+                        } else {
+                            pads_add(me.id, shown_player);
+                        }
+                        shell::log(app, &format!("manette « {fun} » {}", if off { "désactivée" } else { "réactivée" }));
+                        tx.send(send(json!({ "t": "name", "n": fun, "off": off }))).await.map_err(|e| e.to_string())?;
                     }
                 }
                 msg = rx.next() => {
@@ -383,7 +419,7 @@ async fn serve(app: &AppHandle, stream: TcpStream) -> Result<(), String> {
                             }
                             let bluetooth = msg["bt"].as_bool().unwrap_or(false);
                             // Driver installed meanwhile (Windows): switch the phone to it.
-                            if !pads_has(me.id) && last_try.elapsed() > std::time::Duration::from_secs(5) {
+                            if !off && !pads_has(me.id) && last_try.elapsed() > std::time::Duration::from_secs(5) {
                                 last_try = std::time::Instant::now();
                                 if pads_add(me.id, me.player) {
                                     tx.send(send(json!({ "t": "virtual", "ok": true }))).await.map_err(|e| e.to_string())?;

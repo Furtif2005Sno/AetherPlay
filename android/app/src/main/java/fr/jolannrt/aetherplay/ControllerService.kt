@@ -36,7 +36,7 @@ class ControllerService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        Controller.discovery.start()
+        if (Controller.mode.value == Controller.Mode.WIFI) Controller.discovery.start()
         return START_STICKY
     }
 
@@ -57,7 +57,7 @@ class ControllerService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("AetherPlay manette")
-            .setContentText("Reste connectée à l'ordinateur")
+            .setContentText(if (Controller.mode.value == Controller.Mode.WIFI) "Reste connectée à l'ordinateur (Wi-Fi)" else "Reste connectée à l'ordinateur (Bluetooth)")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Arrêter", stop).build())

@@ -55,6 +55,14 @@ pub fn status() -> Option<serde_json::Value> {
     Some(json!({ "version": update.version, "current": update.current_version, "notes": update.body }))
 }
 
+/// "Rechercher une mise à jour" (native settings): checks now, even after
+/// "Plus tard".
+pub async fn check_now(app: &AppHandle) -> Result<Option<serde_json::Value>, String> {
+    *POSTPONED.lock().expect("update lock") = false;
+    check(app).await?;
+    Ok(status())
+}
+
 pub fn postpone() {
     *POSTPONED.lock().expect("update lock") = true;
 }

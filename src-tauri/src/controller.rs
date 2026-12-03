@@ -91,8 +91,8 @@ pub struct Pad {
     pub name: String,
     /// Device path (HID path on Windows), to match Bluetooth phones.
     pub path: String,
-    guid: String,
-    port: usize,
+    pub guid: String,
+    pub port: usize,
     bindings: Vec<Binding>,
     gyro: bool,
 }

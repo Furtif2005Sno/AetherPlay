@@ -1,0 +1,562 @@
+// v1 login screen: server, user name, password, "Se connecter", and the
+// on-screen keyboard (controller / touch) sliding up from the bottom.
+import { Theme } from "theme.slint";
+import { KbKey } from "parts.slint";
+
+component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> focused;
+    in property <bool> secret;
+    callback clicked();
+    height: 74px;
+    Text { x: 2px; y: 0; text: root.label; color: Theme.text-muted; font-size: 12px; font-weight: 700; }
+    box := Rectangle {
+        y: 22px;
+        height: 50px;
+        border-radius: 12px;
+        background: root.focused ? #ffffff14 : ta.has-hover ? #ffffff0e : #ffffff09;
+        border-width: root.focused ? 2px : 1px;
+        border-color: root.focused ? Theme.violet : Theme.border-strong;
+        drop-shadow-blur: root.focused ? 18px : 0;
+        drop-shadow-color: #8833EF66;
+        animate background, border-color { duration: 140ms; }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 1px;
+            alignment: start;
+            Text {
+                text: root.value != "" ? root.value : root.placeholder;
+                color: root.value != "" ? Theme.text : Theme.text-muted;
+                font-size: root.secret && root.value != "" ? 20px : 16px;
+                letter-spacing: root.secret && root.value != "" ? 2px : 0;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            // Caret
+            if root.focused: Rectangle {
+                width: 2px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+                background: Theme.orange;
+                property <bool> on: true;
+                opacity: on ? 1 : 0;
+                Timer {
+                    interval: 530ms;
+                    running: true;
+                    triggered => { parent.on = !parent.on; }
+                }
+            }
+        }
+        ta := TouchArea { mouse-cursor: text; clicked => { root.clicked(); } }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> focused;
+    in property <bool> busy;
+    callback clicked();
+    height: 50px;
+    border-radius: 25px;
+    background: primary ? (ta.has-hover || focused ? @linear-gradient(90deg, #9a4cf5 0%, #ff8a2a 100%) : Theme.brand) : (ta.has-hover || focused ? #ffffff1c : Theme.elevated);
+    border-width: focused ? 2px : primary ? 0 : 1px;
+    border-color: focused ? white : Theme.border-strong;
+    drop-shadow-blur: primary ? 24px : 0;
+    drop-shadow-color: #8833EF77;
+    transform-scale: ta.pressed ? 0.96 : focused ? 1.03 : 1.0;
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    opacity: busy ? 0.75 : 1;
+    Text { text: root.busy ? "Connexion…" : root.text; color: white; font-size: 16px; font-weight: 800; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export struct SetupEmu {
+    group: string,
+    name: string,
+    platforms: string,
+    checked: bool,
+    disabled: bool,
+    state: string,
+    experimental: bool,
+}
+
+// Step dots of the first launch: Bienvenue · Compte · Émulateurs.
+component Steps inherits HorizontalLayout {
+    in property <int> step;
+    spacing: 10px;
+    alignment: center;
+    for t[i] in ["Bienvenue", "Compte", "Émulateurs"]: HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 13px;
+            background: i + 1 < root.step ? Theme.violet : i + 1 == root.step ? Theme.brand : #ffffff10;
+            border-width: i + 1 > root.step ? 1px : 0;
+            border-color: Theme.border-strong;
+            Text { text: i + 1 < root.step ? "✓" : i + 1; color: white; font-size: 12px; font-weight: 800; }
+        }
+        Text {
+            text: t;
+            color: i + 1 == root.step ? Theme.text : Theme.text-muted;
+            font-size: 13px;
+            font-weight: i + 1 == root.step ? 800 : 600;
+            vertical-alignment: center;
+        }
+        if i < 2: Rectangle { width: 28px; height: 2px; y: (parent.height - self.height) / 2; background: i + 1 < root.step ? Theme.violet : #ffffff18; }
+    }
+}
+
+// Welcome feature chip.
+component Feature inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> icon;
+    height: 66px;
+    border-radius: 14px;
+    background: #ffffff08;
+    border-width: 1px;
+    border-color: Theme.border;
+    Rectangle {
+        x: 14px;
+        width: 38px;
+        height: 38px;
+        border-radius: 19px;
+        background: #8833EF2a;
+        border-width: 1px;
+        border-color: #8833EF77;
+        Path {
+            width: 20px;
+            height: 20px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: #b07cff;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            fill: transparent;
+            commands: root.icon;
+        }
+    }
+    Text { x: 66px; y: 13px; text: root.title; color: Theme.text; font-size: 14px; font-weight: 800; }
+    Text { x: 66px; y: 34px; width: parent.width - 80px; text: root.text; color: Theme.text-dim; font-size: 12px; overflow: elide; }
+}
+
+export component LoginView inherits Rectangle {
+    in property <int> step;
+    in property <[SetupEmu]> emus;
+    in property <int> emu-focus;
+    in property <length> emu-scroll;
+    in property <bool> installing;
+    in property <int> emu-todo;
+    callback begin();
+    callback toggle(int);
+    callback install();
+    callback finish();
+    in property <string> server;
+    in property <string> user;
+    in property <string> pass;
+    in property <int> fidx;
+    in property <bool> busy;
+    in property <string> error;
+    in property <bool> can-cancel;
+    in property <bool> kb;
+    in property <[KbKey]> kb-keys;
+    in property <int> kb-focus;
+    callback field-clicked(int);
+    callback key-clicked(int);
+    callback submit();
+    callback cancel();
+
+    background: Theme.bg;
+    // Catch every click under the screen.
+    TouchArea { }
+    // Soft brand glows behind the card.
+    Rectangle {
+        x: root.width * 0.18 - 260px;
+        y: root.height * 0.25 - 260px;
+        width: 520px;
+        height: 520px;
+        border-radius: 260px;
+        background: @radial-gradient(circle, #8833EF40 0%, #8833EF00 70%);
+    }
+    Rectangle {
+        x: root.width * 0.82 - 300px;
+        y: root.height * 0.75 - 300px;
+        width: 600px;
+        height: 600px;
+        border-radius: 300px;
+        background: @radial-gradient(circle, #F9720230 0%, #F9720200 70%);
+    }
+
+    // Smaller keys on short screens (handhelds, small windows).
+    property <length> row-h: root.height < 860px ? 46px : 56px;
+    property <length> kb-h: 5 * row-h + 32px;
+    property <bool> compact: root.kb && root.height < 900px;
+    if root.step >= 1 && !root.compact: Steps {
+        step: root.step;
+        y: 26px;
+        height: 30px;
+        width: root.width;
+    }
+
+    card := Rectangle {
+        visible: root.step == 0 || root.step == 2;
+        width: min(480px, root.width - 48px);
+        height: col.preferred-height + (root.compact ? 40px : 64px);
+        x: (root.width - self.width) / 2;
+        y: root.kb ? max(12px, (root.height - root.kb-h - 58px - self.height) / 2) : (root.height - self.height) / 2;
+        animate y { duration: 260ms; easing: ease-out; }
+        border-radius: 24px;
+        background: #11111bf2;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 60px;
+        drop-shadow-color: #000000d0;
+        clip: true;
+        Rectangle { y: 0; height: 4px; background: Theme.brand; }
+        col := VerticalLayout {
+            x: 32px;
+            y: root.compact ? 22px : 32px;
+            width: parent.width - 64px;
+            spacing: root.compact ? 6px : 14px;
+            if !root.compact: HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                Image { source: @image-url("assets/logo.svg"); width: 46px; height: 46px; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        alignment: start;
+                        Text { text: "Aether"; color: white; font-size: 24px; font-weight: 800; }
+                        Text { text: "Play"; font-size: 24px; font-weight: 800; color: Theme.brand; }
+                    }
+                    Text { text: root.step == 2 ? "Étape 2 : ton serveur RomM et ton compte" : root.can-cancel ? "Changer de serveur ou de compte" : "Connexion à ton serveur RomM"; color: Theme.text-dim; font-size: 13px; }
+                }
+            }
+            if !root.compact: Rectangle { height: 4px; }
+            Field {
+                label: "ADRESSE DU SERVEUR";
+                value: root.server;
+                placeholder: "http://192.168.1.10:8080";
+                focused: root.fidx == 0;
+                clicked => { root.field-clicked(0); }
+            }
+            Field {
+                label: "NOM D'UTILISATEUR";
+                value: root.user;
+                placeholder: "Ton identifiant RomM";
+                focused: root.fidx == 1;
+                clicked => { root.field-clicked(1); }
+            }
+            Field {
+                label: "MOT DE PASSE";
+                value: root.pass;
+                secret: true;
+                placeholder: "Ton mot de passe";
+                focused: root.fidx == 2;
+                clicked => { root.field-clicked(2); }
+            }
+            if root.error != "": Rectangle {
+                height: et.preferred-height + 18px;
+                border-radius: 10px;
+                background: #ff505018;
+                border-width: 1px;
+                border-color: #ff505055;
+                et := Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    text: root.error;
+                    color: #ff8a8a;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+            if !root.compact: Rectangle { height: 2px; }
+            if !root.compact: HorizontalLayout {
+                spacing: 12px;
+                if root.can-cancel: Btn {
+                    text: root.step == 2 ? "Retour" : "Annuler";
+                    focused: root.fidx == 4;
+                    clicked => { root.cancel(); }
+                }
+                Btn {
+                    text: "Se connecter";
+                    primary: true;
+                    busy: root.busy;
+                    focused: root.fidx == 3;
+                    clicked => { root.submit(); }
+                }
+            }
+            if !root.compact: Text {
+                text: "Le mot de passe reste sur cet appareil, dans le trousseau du système.";
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // ---- Welcome (first launch)
+    if root.step == 1: welcome := Rectangle {
+        // Short screens: the three features go, the rest stays.
+        property <bool> small: root.height < 700px;
+        width: min(560px, root.width - 48px);
+        height: small ? 354px : 588px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + 16px;
+        border-radius: 24px;
+        background: #11111bf2;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 60px;
+        drop-shadow-color: #000000d0;
+        clip: true;
+        opacity: 0;
+        init => { self.opacity = 1; }
+        animate opacity { duration: 260ms; }
+        Rectangle { y: 0; height: 4px; background: Theme.brand; }
+        wc := VerticalLayout {
+            x: 36px;
+            y: 36px;
+            width: parent.width - 72px;
+            height: parent.height - 72px;
+            spacing: 14px;
+            Image { source: @image-url("assets/logo.svg"); height: 72px; width: 72px; x: (parent.width - 72px) / 2; }
+            HorizontalLayout {
+                height: 34px;
+                alignment: center;
+                Text { text: "Bienvenue sur Aether"; color: white; font-size: 26px; font-weight: 800; }
+                Text { text: "Play"; font-size: 26px; font-weight: 800; color: Theme.brand; }
+            }
+            Text {
+                text: "Ta ludothèque RomM, jouable à la manette comme sur une console. Trois étapes : ton serveur, ton compte, tes émulateurs.";
+                height: 44px;
+                color: Theme.text-dim;
+                font-size: 14px;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            Rectangle { height: 2px; }
+            if !welcome.small: Feature {
+                title: "Pensé pour la manette";
+                text: "Toute l'interface se pilote au pad, au clavier ou à la souris.";
+                icon: "M 7 7.5 L 17 7.5 C 20 7.5 22 10.5 22 14.5 C 22 18 19.8 19 18.2 17.4 L 15.8 15 L 8.2 15 L 5.8 17.4 C 4.2 19 2 18 2 14.5 C 2 10.5 4 7.5 7 7.5 Z M 7.5 9.8 L 7.5 12.8 M 6 11.3 L 9 11.3 M 16 10.3 L 16 10.4 M 18 12.3 L 18 12.4";
+            }
+            if !welcome.small: Feature {
+                title: "Sauvegardes synchronisées";
+                text: "Reprends ta partie sur n'importe quel appareil, via RomM.";
+                icon: "M 7 18 C 4.2 18 2 16 2 13.4 C 2 10.9 4 9 6.5 9.2 C 7.4 6.5 9.8 4.8 12.5 4.8 C 16 4.8 18.6 7.4 18.8 10.8 C 20.7 11 22 12.6 22 14.5 C 22 16.5 20.5 18 18.5 18 M 9 13.5 L 11.5 16 L 15.5 11.5";
+            }
+            if !welcome.small: Feature {
+                title: "Émulateurs installés pour toi";
+                text: "Depuis leurs sources officielles, réglés et prêts à jouer.";
+                icon: "M 12 3 L 12 15 M 7.5 10.5 L 12 15 L 16.5 10.5 M 4 19 L 20 19";
+            }
+            Rectangle { height: 4px; }
+            Btn {
+                text: "Commencer";
+                primary: true;
+                focused: true;
+                clicked => { root.begin(); }
+            }
+        }
+    }
+
+    // ---- Emulators (first launch, after the account)
+    if root.step == 3: Rectangle {
+        property <length> view: max(120px, min(420px, root.height - 340px));
+        property <int> n: root.emus.length;
+        width: min(680px, root.width - 48px);
+        height: 112px + view + 92px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + 16px;
+        border-radius: 24px;
+        background: #11111bf2;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 60px;
+        drop-shadow-color: #000000d0;
+        clip: true;
+        Rectangle { y: 0; height: 4px; background: Theme.brand; }
+        Text { x: 32px; y: 28px; text: "Choisis tes émulateurs"; color: Theme.text; font-size: 23px; font-weight: 800; }
+        Text {
+            x: 32px;
+            y: 64px;
+            width: parent.width - 64px;
+            text: "Téléchargés depuis leurs sources officielles. Tu pourras en ajouter ou en retirer plus tard dans les réglages.";
+            color: Theme.text-dim;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Flickable {
+            x: 20px;
+            y: 112px;
+            width: parent.width - 40px;
+            height: parent.view;
+            interactive: false;
+            content-height: el.preferred-height;
+            content-y: -min(root.emu-scroll, max(0px, self.content-height - self.height));
+            animate content-y { duration: 160ms; easing: ease-out; }
+            el := VerticalLayout {
+                width: parent.width;
+                for e[i] in root.emus: VerticalLayout {
+                    if e.group != "": HorizontalLayout {
+                        padding-left: 12px;
+                        padding-bottom: 6px;
+                        Text {
+                            height: 28px;
+                            text: e.group;
+                            color: Theme.orange;
+                            font-size: 12px;
+                            font-weight: 800;
+                            vertical-alignment: bottom;
+                        }
+                    }
+                    Rectangle {
+                        property <bool> f: root.emu-focus == i;
+                        height: 58px;
+                        border-radius: 12px;
+                        background: f ? #ffffff14 : eta.has-hover ? #ffffff0b : transparent;
+                        border-width: f ? 1px : 0;
+                        border-color: Theme.violet;
+                        opacity: e.disabled ? 0.5 : 1;
+                        // Checkbox
+                        Rectangle {
+                            x: 12px;
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 7px;
+                            background: e.checked ? Theme.violet : transparent;
+                            border-width: e.checked ? 0 : 2px;
+                            border-color: Theme.border-strong;
+                            animate background { duration: 120ms; }
+                            if e.checked: Path {
+                                width: 14px;
+                                height: 14px;
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                stroke: white;
+                                stroke-width: 3.4px;
+                                stroke-line-cap: round;
+                                fill: transparent;
+                                commands: "M 5 12.5 L 10 17.5 L 19 7";
+                            }
+                        }
+                        Text { x: 50px; y: 10px; text: e.name; color: Theme.text; font-size: 14px; font-weight: 800; }
+                        if e.experimental: Rectangle {
+                            x: 50px + en.preferred-width + 8px;
+                            y: 10px;
+                            width: xt.preferred-width + 12px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: #FCAB3422;
+                            xt := Text { text: "expérimental"; color: Theme.yellow; font-size: 10px; font-weight: 700; }
+                        }
+                        en := Text { visible: false; text: e.name; font-size: 14px; font-weight: 800; }
+                        Text {
+                            x: 50px;
+                            y: 31px;
+                            width: parent.width - 50px - 150px;
+                            text: e.platforms;
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 150px;
+                            width: 136px;
+                            text: e.state;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            color: e.state == "Installé" ? #2fc46b : e.state == "Échec" ? Theme.red : e.state == "Installation manuelle" ? Theme.text-muted : Theme.orange;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        eta := TouchArea { mouse-cursor: e.disabled ? default : pointer; clicked => { root.toggle(i); } }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 92px;
+            height: 92px;
+            background: #0b0b14;
+            Rectangle { y: 0; height: 1px; background: Theme.border; }
+            if root.error != "": Text {
+                x: 32px;
+                y: 8px;
+                width: parent.width - 64px;
+                text: root.error;
+                color: Theme.red;
+                font-size: 12px;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                x: parent.width - self.preferred-width - 28px;
+                y: 28px;
+                height: 50px;
+                spacing: 12px;
+                Btn {
+                    width: 150px;
+                    text: root.emu-todo == 0 ? "Continuer" : "Plus tard";
+                    focused: root.emu-focus == root.emus.length;
+                    clicked => { root.finish(); }
+                }
+                Btn {
+                    width: 200px;
+                    text: root.installing ? "Installation…" : "Installer (" + root.emu-todo + ")";
+                    primary: true;
+                    busy: false;
+                    opacity: root.emu-todo == 0 && !root.installing ? 0.45 : 1;
+                    focused: root.emu-focus == root.emus.length + 1;
+                    clicked => { root.install(); }
+                }
+            }
+        }
+    }
+
+    // On-screen keyboard
+    Rectangle {
+        width: min(760px, root.width - 32px);
+        height: root.kb-h;
+        x: (root.width - self.width) / 2;
+        y: root.kb ? root.height - self.height - 58px : root.height + 20px;
+        animate y { duration: 260ms; easing: ease-out; }
+        border-radius: 20px;
+        background: #0e0e17f5;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 40px;
+        drop-shadow-color: #000000d0;
+        property <length> unit: (self.width - 32px) / 10;
+        for k[i] in root.kb-keys: Rectangle {
+            property <bool> f: i == root.kb-focus;
+            property <bool> special: k.w > 1;
+            x: 16px + k.col * parent.unit + 3px;
+            y: 16px + k.row * root.row-h + 3px;
+            width: k.w * parent.unit - 6px;
+            height: root.row-h - 6px;
+            border-radius: 10px;
+            background: f ? Theme.violet : kta.pressed ? #ffffff26 : kta.has-hover ? #ffffff1a : special ? #ffffff10 : #ffffff0a;
+            border-width: f ? 2px : 1px;
+            border-color: f ? white : Theme.border;
+            drop-shadow-blur: f ? 16px : 0;
+            drop-shadow-color: #8833EF99;
+            animate background { duration: 100ms; }
+            Text {
+                text: k.label;
+                color: k.label == "OK" && !f ? Theme.orange : white;
+                font-size: special ? 14px : 18px;
+                font-weight: special ? 800 : 600;
+            }
+            kta := TouchArea { mouse-cursor: pointer; clicked => { root.key-clicked(i); } }
+        }
+    }
+}

@@ -1,0 +1,103 @@
+// Download tracker, top right while browsing (v0.8.21 style): cover, name,
+// progress; a click opens the game, pause / resume, the cross cancels.
+import { Theme } from "theme.slint";
+
+export struct DlItem {
+    id: int,
+    name: string,
+    text: string,
+    progress: float,
+    paused: bool,
+    failed: bool,
+    cover: image,
+    has-cover: bool,
+}
+
+component SmallBtn inherits Rectangle {
+    in property <string> icon;
+    in property <color> hover-tint: Theme.text;
+    callback clicked();
+    width: 34px;
+    background: ta.has-hover ? #ffffff10 : transparent;
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: ta.has-hover ? root.hover-tint : Theme.text-dim;
+        commands: root.icon;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component DlTrack inherits Rectangle {
+    in property <DlItem> item;
+    callback open();
+    callback toggle();
+    callback cancel();
+    height: 66px;
+    border-radius: 12px;
+    background: #101018f2;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: #00000090;
+    clip: true;
+    HorizontalLayout {
+        Rectangle {
+            horizontal-stretch: 1;
+            background: main.has-hover ? #ffffff0a : transparent;
+            HorizontalLayout {
+                padding: 9px;
+                spacing: 10px;
+                Rectangle {
+                    width: 36px;
+                    border-radius: 4px;
+                    background: Theme.surface;
+                    clip: true;
+                    if root.item.has-cover: Image { source: root.item.cover; width: parent.width; height: parent.height; image-fit: cover; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 5px;
+                    Text { text: root.item.name; color: Theme.text; font-size: 13px; font-weight: 700; overflow: elide; }
+                    Text {
+                        text: root.item.text;
+                        color: root.item.failed ? Theme.red : Theme.text-dim;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: #ffffff14;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * clamp(root.item.progress, 0, 1);
+                            border-radius: 2px;
+                            background: root.item.paused ? #ffffff50 : Theme.brand;
+                            animate width { duration: 300ms; }
+                        }
+                    }
+                }
+            }
+            main := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(); }
+            }
+        }
+        SmallBtn {
+            // Pause, or resume (download arrow).
+            icon: root.item.paused ? "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z" : "M14,19H18V5H14M6,19H10V5H6V19Z";
+            clicked => { root.toggle(); }
+        }
+        SmallBtn {
+            icon: "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
+            hover-tint: Theme.red;
+            clicked => { root.cancel(); }
+        }
+    }
+}

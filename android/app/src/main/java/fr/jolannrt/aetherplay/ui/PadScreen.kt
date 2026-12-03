@@ -87,6 +87,9 @@ fun PadScreen(
     onQuitGame: () -> Unit,
     onSettings: () -> Unit,
     player: Int = 0,
+    /** Name AetherPlay gives this phone, and whether it is turned off there. */
+    padName: String = "",
+    padOff: Boolean = false,
     /** AetherPlay can turn Wi-Fi input into a controller the games see. */
     wifiInput: Boolean = true,
     tweaks: Map<Int, Tweak> = emptyMap(),
@@ -132,16 +135,23 @@ fun PadScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.width(235.dp))
-            if (player > 0 || bluetooth) {
+            if (player > 0 || bluetooth || padOff || padName.isNotEmpty()) {
+                // Bluetooth alone: the emulator numbers players by connection order.
+                val who = when {
+                    padOff -> "Désactivée"
+                    player > 0 -> "J$player"
+                    bluetooth -> "BT"
+                    else -> null
+                }
                 Text(
-                    // Bluetooth alone: the emulator numbers players by connection order.
-                    if (player > 0) "J$player" else "BT",
-                    color = Color.Black,
+                    listOfNotNull(who, padName.takeIf { it.isNotEmpty() }).joinToString(" · "),
+                    color = if (padOff) Color.White.copy(alpha = 0.8f) else Color.Black,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     modifier = Modifier
                         .padding(end = 8.dp)
-                        .background(accent, RoundedCornerShape(50))
+                        .background(if (padOff) Color(0xFF4A4658) else accent, RoundedCornerShape(50))
                         .padding(horizontal = 10.dp, vertical = 2.dp),
                 )
             }
@@ -188,9 +198,20 @@ fun PadScreen(
                     .background(Color(0xCCB3261E), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
+        } else if (!editing && padOff) {
+            Text(
+                "Manette désactivée dans AetherPlay (Réglages > Manettes) : les jeux ne la reçoivent pas.",
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp, start = 80.dp, end = 80.dp)
+                    .background(Color(0xCC3A3648), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
         } else if (!editing && game != null && !bluetooth && !wifiInput) {
             Text(
-                "Les jeux ne reçoivent pas cette manette : connecte le téléphone en Bluetooth, " +
+                "Les jeux ne reçoivent pas cette manette en Wi-Fi : passe en Bluetooth (bouton Connexion), " +
                     "ou sur Windows installe le pilote dans AetherPlay (Réglages > AetherPlay > Manette Android).",
                 color = Color.White,
                 fontSize = 13.sp,

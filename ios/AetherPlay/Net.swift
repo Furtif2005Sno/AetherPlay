@@ -87,6 +87,9 @@ final class Link: ObservableObject {
     @Published private(set) var screen: CGSize?
     @Published private(set) var frame: UIImage?
     @Published private(set) var player = 0
+    /// Name AetherPlay gives this controller, and whether it is turned off there.
+    @Published private(set) var padName = ""
+    @Published private(set) var padOff = false
     /// Issued at the first pairing, kept per server.
     @Published private(set) var token: String?
 
@@ -167,6 +170,9 @@ final class Link: ObservableObject {
         case "idle": game = nil
         case "virtual": wifiInput = msg["ok"] as? Bool ?? false
         case "player": player = msg["n"] as? Int ?? 0
+        case "name":
+            padName = msg["n"] as? String ?? ""
+            padOff = msg["off"] as? Bool ?? false
         case "screen":
             if msg["on"] as? Bool ?? false {
                 screen = CGSize(width: msg["w"] as? Int ?? 256, height: msg["h"] as? Int ?? 192)
@@ -206,6 +212,8 @@ final class Link: ObservableObject {
         screen = nil
         frame = nil
         player = 0
+        padName = ""
+        padOff = false
         status = .disconnected
     }
 }
