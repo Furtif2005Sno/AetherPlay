@@ -219,6 +219,14 @@ pub fn any_connected() -> bool {
 /// Back to the menus.
 pub fn game_ended() {
     crate::bt_phone::idle();
+    // A button held as the game closed keeps its press: the release is lost
+    // with the controller screen. Pressed forever, it froze the menus.
+    for p in PADS.lock().expect("pads").iter_mut() {
+        if let Some(pad) = p.2.as_mut() {
+            pad.update(0, [0.0; 4]);
+        }
+    }
+    gamepad::release_remote();
     publish(json!({ "t": "idle" }).to_string());
 }
 

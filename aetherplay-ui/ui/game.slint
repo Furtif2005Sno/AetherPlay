@@ -17,6 +17,9 @@ export struct LaunchView {
     step: int,
     error: string,
     running: bool,
+    exited: bool,
+    cover: image,
+    has-cover: bool,
 }
 
 export struct GChip { text: string, kind: int }
@@ -462,7 +465,12 @@ export component GamePage inherits Rectangle {
                 width: pr.preferred-width + 52px;
                 height: 48px;
                 border-radius: 24px;
-                background: root.mine ? Theme.brand : pta.has-hover || root.f(0, 0) ? #ffffff : #f2f2f5;
+                // Getting ready: translucent "Préparation…"; game started:
+                // brand gradient "En cours…".
+                property <bool> prep: root.mine && !root.launch.running && root.launch.error == "";
+                property <bool> on: root.mine && root.launch.running && !root.launch.exited;
+                background: self.on ? Theme.brand : self.prep ? #ffffff24 : pta.has-hover || root.f(0, 0) ? #ffffff : #f2f2f5;
+                animate background { duration: 350ms; easing: ease-in-out; }
                 border-width: root.f(0, 0) ? 3px : 0;
                 border-color: Theme.violet;
                 transform-scale: pta.pressed ? 0.95 : root.f(0, 0) ? 1.07 : pta.has-hover ? 1.04 : 1.0;
@@ -471,13 +479,6 @@ export component GamePage inherits Rectangle {
                 animate transform-scale { duration: 160ms; easing: ease-out; }
                 animate drop-shadow-blur { duration: 160ms; }
                 clip: true;
-                // Retro bars off: the button fills up with the progress.
-                if !Theme.retro && root.mine && !root.launch.running && root.launch.error == "": Rectangle {
-                    x: 0;
-                    width: parent.width * (root.launch.indeterminate ? 1 : root.launch.progress);
-                    background: #ffffff38;
-                    animate width { duration: 300ms; }
-                }
                 pr := HorizontalLayout {
                     alignment: center;
                     spacing: 10px;
@@ -485,13 +486,13 @@ export component GamePage inherits Rectangle {
                         Path {
                             width: 13px;
                             height: 15px;
-                            fill: root.mine ? white : #0b0b14;
+                            fill: play.on || play.prep ? white : #0b0b14;
                             commands: "M 0 0 L 13 7.5 L 0 15 Z";
                         }
                     }
                     Text {
-                        text: root.mine ? "En cours…" : "Jouer";
-                        color: root.mine ? white : #0b0b14;
+                        text: play.on ? "En cours…" : play.prep ? "Préparation…" : "Jouer";
+                        color: play.on || play.prep ? white : #0b0b14;
                         font-size: 17px;
                         font-weight: 800;
                         vertical-alignment: center;
@@ -573,10 +574,13 @@ export component GamePage inherits Rectangle {
         }
     }
 
-    // Secondary row + launch progress
+    // Secondary row (makes way for the launch card)
     HorizontalLayout {
         x: root.right-x;
-        y: 172px;
+        y: 172px - (root.mine ? 8px : 0);
+        opacity: root.mine ? 0 : 1;
+        animate opacity { duration: 220ms; easing: ease-out; }
+        animate y { duration: 260ms; easing: ease-out; }
         width: root.right-w;
         height: 40px;
         spacing: 10px;
@@ -601,22 +605,81 @@ export component GamePage inherits Rectangle {
                 hovered => { root.hovered(1, root.view.remote ? 1 : 0); }
             }
         }
-        if root.launch.active: VerticalLayout {
-            padding-left: 16px;
-            alignment: center;
-            spacing: 6px;
-            Text {
-                text: root.launch.error != "" ? root.launch.error : root.launch.label;
-                color: root.launch.error != "" ? Theme.red : Theme.text-dim;
-                font-size: 13px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            if Theme.retro && root.launch.error == "" && !root.launch.running: RetroBar {
-                width: min(360px, root.right-w - 420px);
-                era: root.launch.era;
-                progress: root.launch.progress;
-                indeterminate: root.launch.indeterminate;
+    }
+
+    // Launch card: step, percentage, era bar, then the four steps. Rises in
+    // softly where the secondary row was.
+    card := Rectangle {
+        property <bool> show: root.mine;
+        property <bool> err: root.launch.error != "";
+        property <bool> done: root.launch.running || root.launch.exited;
+        x: root.right-x;
+        y: 163px + (self.show ? 0 : 12px);
+        width: min(480px, root.right-w);
+        height: 66px;
+        opacity: self.show ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: 320ms; easing: ease-out; }
+        animate y { duration: 420ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.0); }
+        border-radius: 12px;
+        background: #0c0c16b8;
+        border-width: 1px;
+        border-color: self.err ? #ff505055 : #ffffff1c;
+        Text {
+            x: 14px;
+            y: 9px;
+            width: parent.width - 90px;
+            text: card.err ? root.launch.error : root.launch.label;
+            color: card.err ? Theme.red : #dcdcea;
+            font-size: 13px;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            x: parent.width - 14px - self.width;
+            y: 9px;
+            text: round(root.launch.progress * 100) + " %";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 800;
+            visible: !card.err;
+        }
+        RetroBar {
+            x: 14px;
+            y: 30px;
+            height: 12px;
+            width: parent.width - 28px;
+            visible: !card.err;
+            era: Theme.retro ? root.launch.era : 4;
+            progress: root.launch.progress;
+        }
+        HorizontalLayout {
+            x: 14px;
+            y: 47px;
+            height: 13px;
+            spacing: 16px;
+            alignment: start;
+            for name[i] in ["Jeu", "Sauvegarde", "Émulateur", "Lancement"]: HorizontalLayout {
+                property <int> state: card.done || i < root.launch.step ? 2 : i == root.launch.step ? 1 : 0;
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: state == 2 ? Theme.violet : state == 1 ? Theme.orange : #ffffff2a;
+                        animate background { duration: 250ms; }
+                    }
+                }
+                Text {
+                    text: name;
+                    font-size: 11px;
+                    font-weight: state == 1 ? 700 : 500;
+                    color: state == 2 ? #b9b9cc : state == 1 ? #ffffff : #6a6a80;
+                    vertical-alignment: center;
+                    animate color { duration: 250ms; }
+                }
             }
         }
     }

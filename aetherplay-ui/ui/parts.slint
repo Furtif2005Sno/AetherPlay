@@ -55,11 +55,16 @@ export component Background inherits Rectangle {
     clip: true;
     for layer in 2: Image {
         source: layer == 0 ? root.art-a : root.art-b;
-        image-fit: cover;
+        // Covering size computed here, the image kept whole: with image-fit
+        // cover the crop of this tiny (160 px) picture snaps to its pixels,
+        // so the slow zoom made covers jump up and down.
+        image-fit: fill;
         image-rendering: smooth;
         property <float> zoom: 1.12 + 0.05 * sin(360deg * root.t / 60s + layer * 90deg);
-        width: root.width * self.zoom;
-        height: root.height * self.zoom;
+        property <float> ar: self.source.width > 0 && self.source.height > 0 ? self.source.width / self.source.height : 1.0;
+        property <bool> wide: self.ar > root.width / max(1px, root.height);
+        width: (self.wide ? root.height * self.ar : root.width) * self.zoom;
+        height: (self.wide ? root.height : root.width / self.ar) * self.zoom;
         x: (root.width - self.width) / 2 + root.width * 0.025 * sin(360deg * root.t / 75s);
         y: (root.height - self.height) / 2 + root.height * 0.02 * cos(360deg * root.t / 90s);
         opacity: root.art-on && root.art-active == layer ? 1.0 : 0;

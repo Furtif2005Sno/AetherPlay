@@ -13,6 +13,7 @@ mod updates;
 mod downloads;
 mod login;
 mod setup;
+mod sounds;
 
 use pad::Action;
 use romm::{Api, Game, Platform};
@@ -72,6 +73,9 @@ struct Launch {
     progress: f32,
     indeterminate: bool,
     era: i32,
+    /// Launch card step: 0 game, 1 save, 2 emulator, 3 started.
+    step: i32,
+    cover: Option<String>,
     error: String,
     running: bool,
     /// The game was closed: only the save upload can follow.
@@ -580,6 +584,7 @@ impl App {
         self.ui.set_has_avatar(av.is_some());
         self.ui.set_avatar(av.unwrap_or_default());
         self.render_game();
+        let cover = if self.launch.active { self.image(&self.launch.cover.clone(), COVER) } else { None };
         let ui = &self.ui;
         ui.set_game_focus(self.game_focus);
         let l = &self.launch;
@@ -591,9 +596,12 @@ impl App {
             progress: l.progress,
             indeterminate: l.indeterminate,
             era: l.era,
-            step: 0,
+            step: l.step,
             error: l.error.clone().into(),
             running: l.running,
+            exited: l.exited,
+            has_cover: cover.is_some(),
+            cover: cover.unwrap_or_default(),
         });
         ui.set_show_stats(self.stats);
         ui.set_scroll_home(self.scroll[6]);
@@ -909,13 +917,53 @@ impl App {
             active: true,
             rom_id: d.game.id,
             title: d.game.name.clone(),
+            cover: d.game.cover.clone(),
             label: "Préparation…".into(),
-            indeterminate: true,
             era: engine::era(&d.game.platform_slug),
             seq: self.launch.seq + 1,
             ..Default::default()
         };
+        #[cfg(debug_assertions)]
+        if let Ok(e) = std::env::var("AETHERPLAY_SIM_UI_LAUNCH") {
+            self.sim_launch(e.parse().ok());
+            return;
+        }
         engine::launch(d.game.id);
+    }
+
+    /// Debug: `AETHERPLAY_SIM_UI_LAUNCH=<era 0-4>` (or anything else: eras in
+    /// turn) fakes a whole launch on Jouer, through the real event path:
+    /// ROM download, save, core, game running, end, save sent. No game.
+    #[cfg(debug_assertions)]
+    fn sim_launch(&mut self, era: Option<i32>) {
+        static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+        self.launch.era = era.unwrap_or_else(|| NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 5);
+        let (id, seq) = (self.launch.rom_id, self.launch.seq);
+        let ev = move |st: Value| {
+            let mut v = st;
+            v["event"] = "launch-state".into();
+            v["romId"] = id.into();
+            v
+        };
+        rt().spawn(async move {
+            let wait = |ms| tokio::time::sleep(std::time::Duration::from_millis(ms));
+            let send = move |v: Value| post(move |app| if app.launch.seq >= seq && app.launch.active { app.engine_event(v) });
+            wait(700).await;
+            for i in 0..=40 {
+                let total = 48_000_000.0;
+                send(ev(serde_json::json!({ "status": "downloading", "stage": "rom", "progress": i as f64 / 40.0, "received": total * i as f64 / 40.0, "total": total })));
+                wait(110).await;
+            }
+            send(ev(serde_json::json!({ "status": "downloading", "stage": "save" })));
+            wait(900).await;
+            send(ev(serde_json::json!({ "status": "downloading", "stage": "core", "core": "mupen64plus" })));
+            wait(1100).await;
+            send(ev(serde_json::json!({ "status": "running" })));
+            wait(3500).await;
+            send(ev(serde_json::json!({ "status": "exited", "exitCode": 0 })));
+            wait(900).await;
+            send(ev(serde_json::json!({ "status": "sync", "sync": { "action": "uploaded", "slot": "AetherPlay" } })));
+        });
     }
 
     fn hide_launch_later(&mut self, ms: u64) {
@@ -988,11 +1036,27 @@ impl App {
                 self.launch.label = engine::label(&v);
                 match v["status"].as_str() {
                     Some("downloading") => {
-                        self.launch.progress = v["progress"].as_f64().unwrap_or(0.0) as f32;
-                        self.launch.indeterminate = !v["progress"].is_number();
+                        // One bar for the whole launch: each step owns a slice
+                        // and the bar never goes back.
+                        let raw = match v["stage"].as_str().unwrap_or("") {
+                            "rom" | "extract" => 0,
+                            "save" | "state" => 1,
+                            "core" | "firmware" | "emulator" => 2,
+                            _ if v["progress"].is_number() => 0,
+                            _ => self.launch.step,
+                        };
+                        let step = raw.max(self.launch.step).min(2);
+                        let (lo, hi) = [(0.0, 0.70), (0.70, 0.80), (0.80, 0.92)][step as usize];
+                        // A late event of an earlier step adds nothing.
+                        let q = if raw == step { v["progress"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32 } else { 0.0 };
+                        self.launch.step = step;
+                        self.launch.progress = self.launch.progress.max(lo + (hi - lo) * q);
+                        self.launch.indeterminate = false;
                         self.launch.error.clear();
                     }
                     Some("running") => {
+                        self.launch.step = 3;
+                        self.launch.progress = 1.0;
                         self.launch.running = true;
                         pad::BLOCKED.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -1058,6 +1122,13 @@ impl App {
 
     fn action(&mut self, a: Action) {
         self.last_nav = std::time::Instant::now();
+        sounds::play(match a {
+            Action::Up | Action::Down | Action::Left | Action::Right => sounds::Sound::Move,
+            Action::Lb | Action::Rb | Action::Lt | Action::Rt => sounds::Sound::Tab,
+            Action::A | Action::Start => sounds::Sound::Select,
+            Action::B => sounds::Sound::Back,
+            _ => sounds::Sound::Move,
+        });
         if self.login.open {
             self.login_action(a);
             return;
@@ -1711,6 +1782,18 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_gp_item_clicked(move |i| with(Box::new(move |app| app.gp_item_clicked(i))));
     ui.on_gp_item_hovered(move |i| with(Box::new(move |app| app.gp_item_hovered(i))));
     ui.on_dl_open(move |id| with(Box::new(move |app| app.dl_open(id as u64))));
+    ui.on_launch_open(move || with(Box::new(move |app| {
+        let id = app.launch.rom_id;
+        if id > 0 {
+            app.dl_open(id);
+        }
+    })));
+    ui.on_launch_cancel(move || with(Box::new(move |app| {
+        if app.launch.active && !app.launch.running && app.launch.error.is_empty() {
+            engine::cancel(app.launch.rom_id);
+            app.launch.label = "Annulation…".into();
+        }
+    })));
     ui.on_dl_toggle(move |id| with(Box::new(move |app| app.dl_toggle(id as u64))));
     ui.on_dl_cancel(move |id| with(Box::new(move |app| app.dl_cancel(id as u64))));
     ui.on_gp_nav(move |d| with(Box::new(move |app| app.gp_nav(d))));

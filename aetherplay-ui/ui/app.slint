@@ -3,7 +3,7 @@
 // draws the state it is given and reports keys / clicks.
 import { Theme } from "theme.slint";
 import { RetroBar } from "retro.slint";
-import { DlItem, DlTrack } from "downloads.slint";
+import { DlItem, DlTrack, LaunchTrack } from "downloads.slint";
 import { Tile, KbKey, Hint, Background, FrostBar, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
 import { SRow, SettingsView, Picker } from "settings.slint";
 import { NotesDialog, NoteLine } from "notes.slint";
@@ -195,6 +195,8 @@ export component AppWindow inherits Window {
     in property <float> gp-dl-progress;
     in property <string> gp-dl-text;
     callback dl-open(int);
+    callback launch-open();
+    callback launch-cancel();
     callback dl-toggle(int);
     callback dl-cancel(int);
     in property <int> unread;
@@ -697,33 +699,22 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Launch tracker (top right) while browsing elsewhere.
-    if root.launch.active && root.screen != 3: Rectangle {
+    // Launch tracker (top right) while browsing elsewhere: the download
+    // tracker's look with the era bar; click opens the game.
+    if root.launch.active && root.screen != 3: LaunchTrack {
         x: parent.width - self.width - 24px;
         y: 88px;
-        width: 340px;
-        height: 78px;
-        border-radius: 14px;
-        background: #101018f2;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 20px;
-        drop-shadow-color: #00000090;
-        VerticalLayout {
-            padding: 12px;
-            spacing: 6px;
-            Text { text: root.launch.title; color: Theme.text; font-size: 13px; font-weight: 700; overflow: elide; }
-            Text {
-                text: root.launch.error != "" ? root.launch.error : root.launch.label;
-                color: root.launch.error != "" ? Theme.red : Theme.text-dim;
-                font-size: 12px; overflow: elide;
-            }
-            if root.launch.error == "" && !root.launch.running: RetroBar {
-                era: Theme.retro ? root.launch.era : 4;
-                progress: root.launch.progress;
-                indeterminate: root.launch.indeterminate;
-            }
-        }
+        width: 360px;
+        name: root.launch.title;
+        text: root.launch.error != "" ? root.launch.error : root.launch.label;
+        progress: root.launch.progress;
+        era: Theme.retro ? root.launch.era : 4;
+        failed: root.launch.error != "";
+        can-cancel: !root.launch.running && root.launch.error == "";
+        art: root.launch.cover;
+        has-cover: root.launch.has-cover;
+        open => { root.launch-open(); }
+        cancel => { root.launch-cancel(); }
     }
 
     if root.status != "" && root.screen != 2: Text {

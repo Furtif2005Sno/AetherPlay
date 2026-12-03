@@ -1,110 +1,114 @@
-// Launch progress bars styled by console era (same idea as the web version):
-// 0 = 8-bit, 1 = 16-bit, 2 = 32/64-bit (XP compact capsule),
-// 3 = 2000s (Win7 glossy bar, no window chrome), 4 = modern (brand gradient).
+// Launch progress bars styled by console era, slim enough for the launch
+// card: 0 = 8-bit, 1 = 16-bit, 2 = 32/64-bit (Windows XP), 3 = 2000s
+// (Windows 7), 4 = modern (violet -> orange). Retro ones fill notch by
+// notch, like the real thing; the others glide.
 import { Theme } from "theme.slint";
 
 export component RetroBar inherits Rectangle {
     in property <int> era: 4;
     in property <float> progress: 0;
+    // Kept for callers; the bar always shows the real progress.
     in property <bool> indeterminate: false;
-    property <duration> t: animation-tick();
-    // Sliding chunk for unknown progress (0..1 position).
-    property <float> slide: mod(t / 1600ms, 1.0);
-    height: era == 0 ? 22px : era == 1 ? 18px : era == 2 ? 18px : era == 3 ? 20px : 10px;
+    // Only the Windows 7 shine moves: the clock runs for it alone.
+    property <duration> t: era == 3 && root.visible ? animation-tick() : 0ms;
+    property <float> p: max(0, min(1, root.progress));
+    height: 10px;
 
-    // 8-bit: chunky square blocks, black frame, no rounding.
+    // 8-bit: black box, white frame, chunky white blocks.
     if era == 0: Rectangle {
         background: #000000;
-        border-width: 3px;
-        border-color: #FFFFFF;
-        HorizontalLayout {
-            padding: 5px;
-            spacing: 3px;
-            for i in 12: Rectangle {
-                background: root.indeterminate
-                    ? (abs(i / 12 - root.slide) < 0.15 ? #FFFFFF : transparent)
-                    : (i < root.progress * 12 ? #FFFFFF : transparent);
-            }
+        border-width: 2px;
+        border-color: #ffffff;
+        property <length> pad: 3px;
+        property <length> step: (self.width - 2 * self.pad + 2px) / 16;
+        for i in 16: Rectangle {
+            x: parent.pad + i * parent.step;
+            y: parent.pad;
+            width: parent.step - 2px;
+            height: parent.height - 2 * parent.pad;
+            background: (i + 1) / 16 <= root.p + 0.0001 ? #ffffff : transparent;
         }
     }
-    // 16-bit: segmented blue/teal gradient blocks.
+    // 16-bit: navy panel, lilac frame, cyan-blue segments.
     if era == 1: Rectangle {
         background: #0b0b2a;
-        border-radius: 3px;
-        border-width: 2px;
+        border-radius: 2px;
+        border-width: 1px;
         border-color: #6a6ad8;
-        HorizontalLayout {
-            padding: 3px;
-            spacing: 2px;
-            for i in 24: Rectangle {
-                border-radius: 1px;
-                background: (root.indeterminate ? abs(i / 24 - root.slide) < 0.12 : i < root.progress * 24)
-                    ? @linear-gradient(180deg, #9ff 0%, #39f 60%, #13a 100%) : #1a1a44;
-            }
+        property <length> pad: 2px;
+        property <length> step: (self.width - 2 * self.pad + 2px) / 24;
+        for i in 24: Rectangle {
+            x: parent.pad + i * parent.step;
+            y: parent.pad;
+            width: parent.step - 2px;
+            height: parent.height - 2 * parent.pad;
+            border-radius: 1px;
+            background: (i + 1) / 24 <= root.p + 0.0001
+                ? @linear-gradient(180deg, #c8ffff 0%, #4aa8ff 55%, #1a3fb0 100%) : #1d1d52;
         }
     }
-    // 32/64-bit: Windows XP compact capsule with green blocks.
+    // Windows XP: light capsule, green blocks lit one by one.
     if era == 2: Rectangle {
         border-radius: self.height / 2;
-        background: @linear-gradient(180deg, #e8e8e8 0%, #ffffff 50%, #d6d6d6 100%);
+        background: @linear-gradient(180deg, #ffffff 0%, #ececec 50%, #d6d6d6 100%);
         border-width: 1px;
         border-color: #7a7a7a;
         clip: true;
-        Rectangle {
-            x: 4px;
-            width: parent.width - 8px;
-            height: parent.height - 6px;
-            clip: true;
-            HorizontalLayout {
-                x: root.indeterminate ? (parent.width + 60px) * root.slide - 60px : 0;
-                width: root.indeterminate ? 60px : parent.width * root.progress;
-                spacing: 2px;
-                alignment: start;
-                for i in 60: Rectangle {
-                    width: 8px;
-                    border-radius: 1px;
-                    background: @linear-gradient(180deg, #c8f5c0 0%, #3cc23c 45%, #1f9d1f 100%);
-                }
+        inner := Rectangle {
+            x: parent.height / 2 - 2px;
+            width: parent.width - parent.height + 4px;
+            height: parent.height - 4px;
+            // Whole blocks spread over the exact width: the last one ends
+            // at the right edge, so 100 % fills the capsule.
+            property <int> cap: max(1, floor((self.width + 2px) / (max(5px, self.height * 0.9) + 2px)));
+            property <length> step: (self.width + 2px) / self.cap;
+            property <int> lit: floor(root.p * self.cap + 0.0001);
+            for i in 120: Rectangle {
+                x: i * inner.step;
+                width: inner.step - 2px;
+                border-radius: 1px;
+                visible: i < inner.lit;
+                background: @linear-gradient(180deg, #d9f7d2 0%, #5fd34f 40%, #26a626 70%, #1b8f1b 100%);
             }
         }
     }
-    // 2000s: Windows 7 glossy bar with a travelling shine.
+    // Windows 7: glossy trough, green fill with a shine sweeping across.
     if era == 3: Rectangle {
         border-radius: 3px;
         border-width: 1px;
-        border-color: #8a8a8a;
-        background: @linear-gradient(180deg, #f3f3f3 0%, #dcdcdc 50%, #cfcfcf 51%, #e6e6e6 100%);
+        border-color: #868686;
+        background: @linear-gradient(180deg, #f4f4f4 0%, #dddddd 50%, #cdcdcd 51%, #e6e6e6 100%);
         clip: true;
         Rectangle {
-            x: root.indeterminate ? (parent.width + self.width) * root.slide - self.width : 1px;
+            x: 1px;
             y: 1px;
             height: parent.height - 2px;
-            width: root.indeterminate ? parent.width * 0.3 : (parent.width - 2px) * root.progress;
+            width: (parent.width - 2px) * root.p;
+            animate width { duration: 350ms; easing: ease-out; }
             border-radius: 2px;
-            background: @linear-gradient(180deg, #a6f08f 0%, #4fd12b 48%, #2fb30f 52%, #6be04a 100%);
+            background: @linear-gradient(180deg, #b6f7a2 0%, #56d633 47%, #2cae0c 53%, #72e44f 100%);
+            clip: true;
+            Rectangle { y: 0; height: parent.height / 2; background: #ffffff33; }
             Rectangle {
-                height: parent.height / 2;
-                y: 0;
-                background: #ffffff40;
-            }
-            Rectangle {
-                width: 80px;
-                x: (parent.width + 80px) * mod(root.t / 2200ms, 1.0) - 80px;
-                background: @linear-gradient(90deg, #ffffff00 0%, #ffffff90 50%, #ffffff00 100%);
+                width: 70px;
+                x: (parent.width + 70px) * mod(root.t / 2400ms, 1.0) - 70px;
+                background: @linear-gradient(90deg, #ffffff00 0%, #ffffffa8 50%, #ffffff00 100%);
             }
         }
     }
-    // Modern: thin rounded bar, brand gradient with glow.
+    // Modern: violet -> orange; the tip warms up as the bar fills (the
+    // fill's own gradient ends at the colour reached).
     if era >= 4: Rectangle {
-        border-radius: self.height / 2;
-        background: #ffffff1c;
-        clip: true;
+        border-radius: root.height / 2;
+        background: #ffffff14;
         Rectangle {
-            x: root.indeterminate ? (parent.width + self.width) * root.slide - self.width : 0;
-            width: root.indeterminate ? parent.width * 0.35 : parent.width * root.progress;
-            border-radius: parent.border-radius;
-            background: Theme.brand;
-            animate width { duration: 200ms; }
+            x: 0;
+            y: 0;
+            height: root.height;
+            width: root.p > 0.001 ? max(root.height, root.width * root.p) : 0;
+            animate width { duration: 350ms; easing: ease-out; }
+            border-radius: root.height / 2;
+            background: @linear-gradient(90deg, Theme.violet 0%, Theme.orange.mix(Theme.violet, root.p) 100%);
         }
     }
 }

@@ -41,6 +41,7 @@ pub enum Act {
     AppFullscreen,
     Lite,
     Retro,
+    Sounds,
     Scale,
     Resolution,
     WebNext,
@@ -121,6 +122,9 @@ pub struct Row {
 pub struct Prefs {
     #[serde(default = "yes")]
     pub retro_bars: bool,
+    /// Soft menu sounds (off: silent, as before).
+    #[serde(default)]
+    pub nav_sounds: bool,
     /// Zoom "Auto" gives on this machine (from the engine), for the start.
     #[serde(default = "one")]
     pub auto_scale: f64,
@@ -439,6 +443,7 @@ impl App {
         let lite = cfg["lite_effects"].as_bool().unwrap_or(cfg!(target_os = "linux"));
         self.ui.global::<Theme>().set_effects(!lite);
         self.ui.global::<Theme>().set_retro(self.set.prefs.retro_bars);
+        crate::sounds::set_enabled(self.set.prefs.nav_sounds);
     }
 
     pub fn apply_window_size(&self) {
@@ -550,9 +555,15 @@ impl App {
                 ));
                 v.push(toggle(
                     "Barres de chargement rétro",
-                    "Pendant la préparation d'un jeu, une barre au style de l'époque de sa console (Game Boy, SNES, XP, Windows 7…). Désactivé : bouton Jouer avec sa progression, comme avant.",
+                    "Pendant la préparation d'un jeu, la barre prend le style de l'époque de sa console (8-bit, 16-bit, Windows XP, Windows 7…). Désactivé : barre moderne violet → orange.",
                     s.prefs.retro_bars,
                     Act::Retro,
+                ));
+                v.push(toggle(
+                    "Sons de navigation",
+                    "Petits sons discrets quand tu te déplaces dans les menus à la manette ou au clavier.",
+                    s.prefs.nav_sounds,
+                    Act::Sounds,
                 ));
             }
             2 => {
@@ -1244,6 +1255,13 @@ impl App {
                 self.set.prefs.retro_bars = !self.set.prefs.retro_bars;
                 save_prefs(&self.set.prefs);
                 self.apply_display();
+            }
+            Act::Sounds => {
+                self.set.prefs.nav_sounds = !self.set.prefs.nav_sounds;
+                save_prefs(&self.set.prefs);
+                self.apply_display();
+                // A sample right away, so the volume is known.
+                crate::sounds::play(crate::sounds::Sound::Select);
             }
             Act::Scale => {
                 let auto = self.set.display["auto"].as_f64().unwrap_or(1.0);

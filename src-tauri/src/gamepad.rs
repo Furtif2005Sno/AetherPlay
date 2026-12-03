@@ -31,6 +31,14 @@ pub fn set_remote(phone: u64, state: Option<(u32, [f32; 4])>, ui: bool) {
     }
 }
 
+/// The game ended: phones' last states back to neutral (no stale press).
+pub fn release_remote() {
+    for r in REMOTE.lock().expect("remote lock").iter_mut() {
+        r.1 = 0;
+        r.2 = [0.0; 4];
+    }
+}
+
 fn remote(ui_only: bool) -> Vec<(u32, [f32; 4])> {
     REMOTE.lock().expect("remote lock").iter().filter(|r| !ui_only || r.3).map(|r| (r.1, r.2)).collect()
 }

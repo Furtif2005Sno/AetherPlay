@@ -1,6 +1,6 @@
 //! Native controller input (gilrs): d-pad / left stick with repeat and
 //! acceleration, face buttons, bumpers, triggers. Paused while a game runs;
-//! afterwards nothing counts until every button is released.
+//! afterwards what was held then is ignored, per controller, until released.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -34,7 +34,13 @@ pub fn spawn(on: impl Fn(Action) + Send + 'static) {
         let Ok(mut gilrs) = gilrs::Gilrs::new() else { return };
         use gilrs::{Axis, Button, EventType};
         let mut held: Option<(Action, Instant, Instant)> = None; // dir, since, last fire
-        let mut need_release = false;
+        // Inputs held when the game ended, per controller: ignored until
+        // released. Not "wait until everything is released": a phone that lost
+        // a release (its controller screen closed with the game) kept a button
+        // down forever and froze every controller.
+        let mut stuck: std::collections::HashSet<(gilrs::GamepadId, u8)> = Default::default();
+        const DIR: u8 = 255;
+        const KEYS: [Button; 6] = [Button::South, Button::East, Button::West, Button::North, Button::Start, Button::Select];
         let mut power_at = Instant::now() - Duration::from_secs(10);
         loop {
             if power_at.elapsed() > Duration::from_secs(2) {
@@ -51,7 +57,7 @@ pub fn spawn(on: impl Fn(Action) + Send + 'static) {
                     .collect();
                 *PADS.lock().expect("pads") = list;
             }
-            let mut pressed: Vec<Action> = Vec::new();
+            let mut pressed: Vec<(gilrs::GamepadId, Button, Action)> = Vec::new();
             while let Some(ev) = gilrs.next_event() {
                 if let EventType::ButtonPressed(b, _) = ev.event {
                     let a = match b {
@@ -67,17 +73,21 @@ pub fn spawn(on: impl Fn(Action) + Send + 'static) {
                         Button::Select => Some(Action::Select),
                         _ => None,
                     };
-                    pressed.extend(a);
+                    pressed.extend(a.map(|a| (ev.id, b, a)));
                 }
             }
-            // Current direction from any pad: d-pad first, then the stick.
+            // What each pad holds now: face buttons and its direction (d-pad
+            // first, then the stick).
+            let blocked = BLOCKED.load(Ordering::SeqCst);
+            let mut now_held = Vec::new();
             let mut dir = None;
-            let mut any_down = false;
-            for (_, g) in gilrs.gamepads() {
+            for (id, g) in gilrs.gamepads() {
                 let b = |x| g.is_pressed(x);
-                any_down |= [Button::South, Button::East, Button::West, Button::North, Button::Start, Button::Select]
-                    .into_iter()
-                    .any(b);
+                for (i, k) in KEYS.into_iter().enumerate() {
+                    if b(k) {
+                        now_held.push((id, i as u8));
+                    }
+                }
                 let (x, y) = (g.value(Axis::LeftStickX), g.value(Axis::LeftStickY));
                 let d = if b(Button::DPadUp) {
                     Some(Action::Up)
@@ -94,22 +104,26 @@ pub fn spawn(on: impl Fn(Action) + Send + 'static) {
                 } else {
                     None
                 };
-                dir = dir.or(d);
+                if d.is_some() {
+                    now_held.push((id, DIR));
+                    if !blocked && !stuck.contains(&(id, DIR)) {
+                        dir = dir.or(d);
+                    }
+                }
             }
-            if BLOCKED.load(Ordering::SeqCst) {
-                need_release = true;
+            if blocked {
+                stuck = now_held.into_iter().collect();
                 held = None;
                 std::thread::sleep(Duration::from_millis(30));
                 continue;
             }
-            if need_release {
-                if any_down || dir.is_some() {
-                    std::thread::sleep(Duration::from_millis(16));
+            stuck.retain(|k| now_held.contains(k));
+            for (id, b, a) in pressed {
+                // A fresh press of a held key only counts once it was let go.
+                let key = KEYS.iter().position(|k| *k == b).map(|i| (id, i as u8));
+                if key.is_some_and(|k| stuck.contains(&k)) {
                     continue;
                 }
-                need_release = false;
-            }
-            for a in pressed {
                 on(a);
             }
             let now = Instant::now();

@@ -4,6 +4,23 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.4
+
+Corrections.
+
+- Fini les menus bloqués après une partie : une touche restée enfoncée sur la manette du téléphone (Wi-Fi ou web) en quittant le jeu empêchait toutes les manettes, même physiques, de répondre. Seules les touches tenues à la fin du jeu sont ignorées, le temps de les relâcher.
+- Les jaquettes du diaporama d'une console ne tremblent plus.
+
+Lancement d'un jeu.
+
+- Nouvelle carte de lancement sous le bouton Jouer : étape en cours, pourcentage et une seule barre du début à la fin (Jeu, Sauvegarde, Émulateur, Lancement). Le bouton passe de « Préparation… » à « En cours… ».
+- Barres au style de l'époque de la console, qui se remplissent cran par cran en 8-bit, 16-bit et Windows XP, avec le reflet de Windows 7 et un fondu violet → orange en moderne. Elles vont maintenant jusqu'au bout à 100 %.
+- En naviguant ailleurs, le lancement s'affiche comme un téléchargement (jaquette, étape, barre, croix pour annuler).
+
+Interface.
+
+- Sons de navigation discrets, à activer dans Réglages > Affichage.
+
 ## 1.0.3
 
 Corrections.
