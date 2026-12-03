@@ -2067,6 +2067,25 @@ fn install_crash_log(app: &AppHandle) {
 }
 
 /// See controller::detect: true when this process only lists controllers.
+/// v1: `aetherplay` alone opens the native interface (`aetherplay-ui`,
+/// installed beside it), which then starts `aetherplay --engine` itself. The
+/// 0.8.x updater relaunches `aetherplay` after installing, so an update from
+/// 0.8.21 lands straight in v1. `--classic` keeps the 0.8.x window. False when
+/// this process must go on as usual.
+pub fn open_v1() -> bool {
+    if std::env::args().skip(1).any(|a| a == "--engine" || a == "--classic") {
+        return false;
+    }
+    let Ok(me) = std::env::current_exe() else { return false };
+    let ui = me.with_file_name(if cfg!(windows) { "aetherplay-ui.exe" } else { "aetherplay-ui" });
+    if !ui.exists() {
+        return false;
+    }
+    let mut cmd = std::process::Command::new(ui);
+    cmd.env("AETHERPLAY_ENGINE", &me);
+    cmd.spawn().is_ok()
+}
+
 pub fn detect_child() -> bool {
     controller::run_detect_child()
 }

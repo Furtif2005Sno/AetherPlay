@@ -40,6 +40,8 @@ pub struct State {
     pub progress: Option<f32>,
     pub error: String,
     pub checked: bool,
+    /// The update is installing: this window closes.
+    pub leaving: bool,
 }
 
 /// Markdown release notes as plain text for the window.
@@ -194,6 +196,15 @@ impl App {
     pub fn update_progress(&mut self, v: &Value) {
         let done = v["done"].as_f64().unwrap_or(0.0);
         let total = v["total"].as_f64().filter(|t| *t > 0.0);
+        // Downloaded: the engine installs it and starts AetherPlay again (with
+        // the new interface), so this one leaves the files free and goes.
+        if total.is_some_and(|t| done >= t) && !self.upd.leaving {
+            self.upd.leaving = true;
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                std::process::exit(0);
+            });
+        }
         self.upd.progress = Some(total.map(|t| (done / t) as f32).unwrap_or(0.5));
         if let Some(d) = self.upd.dialog.as_mut() {
             d.intro = match total {

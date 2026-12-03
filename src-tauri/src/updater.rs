@@ -86,5 +86,12 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     update.install(bytes).map_err(|e| e.to_string())?;
     // Windows: the installer closes and relaunches AetherPlay itself.
+    // Engine of the v1 interface: start again as `aetherplay` alone, which
+    // opens the (new) interface, instead of a lone engine.
+    if crate::engine::wanted() {
+        let mut env = tauri::Manager::env(app);
+        env.args_os.retain(|a| a != "--engine");
+        tauri::process::restart(&env);
+    }
     app.restart();
 }

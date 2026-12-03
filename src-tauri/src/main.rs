@@ -6,5 +6,9 @@ fn main() {
     if aetherplay_lib::detect_child() {
         return;
     }
+    // v1: the native interface, when installed beside this program.
+    if aetherplay_lib::open_v1() {
+        return;
+    }
     aetherplay_lib::run()
 }

@@ -28,3 +28,7 @@ ios/AetherPlay.xcodeproj
 ios/build
 ios/Payload
 ios/*.ipa
+
+# v1 interface copied in for the installers (CI)
+src-tauri/binaries
+engine.err

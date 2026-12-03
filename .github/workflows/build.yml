@@ -3,6 +3,9 @@ name: Build
 # Push to main: installers as workflow artifacts.
 # Tag v*: same, then a published GitHub release with the .msi, .dmg, .AppImage
 # and .apk, plus latest.json and the Mac update package for automatic updates.
+# Since v1 each installer also carries the native interface (aetherplay-ui)
+# beside the engine; `aetherplay` alone opens it, so the 0.8.x automatic
+# update installs v1 with nothing else to do.
 on:
   push:
     branches: [main]
@@ -52,13 +55,15 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev patchelf libfontconfig1-dev libxkbcommon-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            src-tauri
+            aetherplay-ui
 
       - run: npm ci
 
@@ -73,6 +78,18 @@ jobs:
 
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      # v1 native interface (Slint), bundled beside the engine as a Tauri
+      # "external binary" (named after the target, as Tauri expects).
+      - name: Build v1 interface
+        shell: bash
+        run: |
+          cargo test --manifest-path aetherplay-ui/Cargo.toml
+          cargo build --release --manifest-path aetherplay-ui/Cargo.toml
+          TRIPLE="$(rustc -vV | sed -n 's/^host: //p')"
+          EXT=""; [ "$RUNNER_OS" = "Windows" ] && EXT=".exe"
+          mkdir -p src-tauri/binaries
+          cp "aetherplay-ui/target/release/aetherplay-ui$EXT" "src-tauri/binaries/aetherplay-ui-$TRIPLE$EXT"
+
       # With the updater key (repository secrets), also sign the installers
       # for AetherPlay's automatic updates.
       - name: Build installer
@@ -83,9 +100,9 @@ jobs:
         run: |
           build() {
             if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-              npm run tauri build -- --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
+              npm run tauri build -- --bundles ${{ matrix.bundles }} --config '{"bundle":{"externalBin":["binaries/aetherplay-ui"],"createUpdaterArtifacts":true}}'
             else
-              npm run tauri build -- --bundles ${{ matrix.bundles }}
+              npm run tauri build -- --bundles ${{ matrix.bundles }} --config '{"bundle":{"externalBin":["binaries/aetherplay-ui"]}}'
             fi
           }
           # The AppImage tools (AppRun, linuxdeploy) are downloaded during the
@@ -97,7 +114,7 @@ jobs:
             chmod +x "$f"
             rm -rf /tmp/aep-check && mkdir /tmp/aep-check
             (cd /tmp/aep-check && "$OLDPWD/$f" --appimage-extract >/dev/null) || return 1
-            for bin in /tmp/aep-check/squashfs-root/AppRun.wrapped /tmp/aep-check/squashfs-root/usr/bin/aetherplay; do
+            for bin in /tmp/aep-check/squashfs-root/AppRun.wrapped /tmp/aep-check/squashfs-root/usr/bin/aetherplay /tmp/aep-check/squashfs-root/usr/bin/aetherplay-ui; do
               [ "$(head -c 4 "$bin" | od -An -c | tr -d ' ')" = '177ELF' ] || { echo "Invalide : $bin"; head -c 300 "$bin"; return 1; }
             done
           }
@@ -146,47 +163,6 @@ jobs:
           path: |
             ${{ matrix.installer }}
             ${{ matrix.updater }}
-
-  # v1 native interface (Slint): tests and release build on each system; the
-  # program is kept as an artifact (not in the installers yet).
-  ui-v1:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: windows-x64
-            bin: aetherplay-ui/target/release/aetherplay-ui.exe
-          - os: macos-latest
-            name: macos-arm64
-            bin: aetherplay-ui/target/release/aetherplay-ui
-          - os: ubuntu-22.04
-            name: linux-x64
-            bin: aetherplay-ui/target/release/aetherplay-ui
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-
-      - if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libudev-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: aetherplay-ui
-
-      - run: cargo test --manifest-path aetherplay-ui/Cargo.toml
-
-      - run: cargo build --release --manifest-path aetherplay-ui/Cargo.toml
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: aetherplay-ui-${{ matrix.name }}
-          if-no-files-found: error
-          path: ${{ matrix.bin }}
 
   android:
     runs-on: ubuntu-latest
@@ -270,6 +246,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For the release notes (aetherplay-ui/CHANGELOG.md).
+      - uses: actions/checkout@v5
+
       - uses: actions/download-artifact@v4
         with:
           path: installers
@@ -279,6 +258,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
+          INSTALL: "**Windows** : télécharger AetherPlay-Windows.msi puis double-cliquer dessus. **Mac** (Apple Silicon) : télécharger AetherPlay-Mac.dmg, glisser AetherPlay dans Applications ; au premier lancement, Réglages Système > Confidentialité et sécurité > Ouvrir quand même. **SteamOS / Linux** : en mode Bureau, télécharger AetherPlay-SteamOS.AppImage, clic droit > Propriétés > Permissions > Exécutable, puis l'ajouter à Steam (Ajouter un jeu non-Steam) pour le lancer en mode Jeu. **Android** (manette) : ouvrir AetherPlay-Android.apk sur le téléphone et autoriser l'installation. **iPhone** (manette, Wi-Fi) : installer SideStore, puis ouvrir AetherPlay-iOS.ipa avec SideStore (à renouveler tous les 7 jours depuis SideStore)."
         # Fixed names keep the .../releases/latest/download/<name> links stable
         # across versions, so a direct download link never has to change.
         run: |
@@ -306,9 +286,12 @@ jobs:
           mv installers/*.dmg installers/AetherPlay-Mac.dmg
           mv installers/*.AppImage installers/AetherPlay-SteamOS.AppImage
           mv installers/*.apk installers/AetherPlay-Android.apk
+          # Notes: this version's section of the changelog, then how to install.
+          awk -v v="## ${TAG#v}" '$0 == v {on=1; next} /^## / {on=0} on' aetherplay-ui/CHANGELOG.md > notes.md
+          { echo; echo "### Installation"; echo; echo "$INSTALL"; } >> notes.md
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
           gh release create "$TAG" installers/AetherPlay-Windows.msi installers/AetherPlay-Mac.dmg installers/AetherPlay-SteamOS.AppImage installers/AetherPlay-Android.apk installers/AetherPlay-iOS.ipa $EXTRA \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "AetherPlay $TAG" \
-            --notes "**Windows** : télécharger AetherPlay-Windows.msi puis double-cliquer dessus. **Mac** (Apple Silicon) : télécharger AetherPlay-Mac.dmg, glisser AetherPlay dans Applications ; au premier lancement, Réglages Système > Confidentialité et sécurité > Ouvrir quand même. **SteamOS / Linux** : en mode Bureau, télécharger AetherPlay-SteamOS.AppImage, clic droit > Propriétés > Permissions > Exécutable, puis l'ajouter à Steam (Ajouter un jeu non-Steam) pour le lancer en mode Jeu. **Android** (manette) : ouvrir AetherPlay-Android.apk sur le téléphone et autoriser l'installation. **iPhone** (manette, Wi-Fi) : installer SideStore, puis ouvrir AetherPlay-iOS.ipa avec SideStore (à renouveler tous les 7 jours depuis SideStore)."
+            --notes-file notes.md
