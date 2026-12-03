@@ -52,6 +52,9 @@ struct Settings {
     app_fullscreen: bool,
     emu_europe_fr: bool,
     retroarch_players: bool,
+    steam_input: bool,
+    /// Started from Steam on Linux (the Steam Input option applies).
+    under_steam: bool,
     prefer_flatpak: bool,
 }
 
@@ -71,6 +74,8 @@ fn get_settings(app: AppHandle) -> Settings {
         app_fullscreen: cfg.app_fullscreen,
         emu_europe_fr: cfg.emu_europe_fr,
         retroarch_players: cfg.retroarch_players,
+        steam_input: cfg.steam_input,
+        under_steam: controller::under_steam(),
         prefer_flatpak: cfg.prefer_flatpak,
     }
 }
@@ -1399,8 +1404,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         &extra,
     )
         .and_then(|mut c| {
+            controller::real_pads(c.as_std_mut());
             if !pad_ignore.is_empty() {
-                let mut all = std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap_or_default();
+                let mut all = controller::ignore_base();
                 if !all.is_empty() {
                     all.push(',');
                 }
@@ -1627,6 +1633,10 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
         "emu_europe_fr" => cfg.emu_europe_fr = value,
         "prefer_flatpak" => cfg.prefer_flatpak = value,
         "retroarch_players" => cfg.retroarch_players = value,
+        "steam_input" => {
+            cfg.steam_input = value;
+            controller::STEAM_INPUT.store(value, std::sync::atomic::Ordering::SeqCst);
+        }
         "app_fullscreen" => {
             cfg.app_fullscreen = value;
             apply_fullscreen(&app, value);
@@ -2117,6 +2127,7 @@ pub fn run() {
             #[cfg(debug_assertions)]
             sim_launch(app.handle().clone());
             install_crash_log(app.handle());
+            controller::STEAM_INPUT.store(config::load(app.handle()).steam_input, std::sync::atomic::Ordering::SeqCst);
             // Native v1 interface (aetherplay-ui): the engine alone, no window.
             if engine::wanted() {
                 engine::start(app.handle().clone());

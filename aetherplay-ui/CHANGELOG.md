@@ -4,6 +4,14 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.1
+
+Corrections.
+
+- SteamOS (mode Jeu) : les jeux voient les vraies manettes (console portable, manette externe, téléphones) et plus les manettes virtuelles de Steam. Fini les manettes en double, la désactivation d'une manette qui coupait toutes les autres, et les téléphones sans effet en jeu. Option dans Réglages > Manettes pour laisser Steam Input gérer comme avant.
+- Fin de partie : le bandeau affiche le résultat de l'envoi de la sauvegarde puis disparaît (il restait sur « Synchronisation de la sauvegarde… »). Une sauvegarde envoyée en arrière-plan ne rouvre plus le bandeau, juste une notification.
+- Icônes des consoles affichées dans la version installée (Windows, Mac, SteamOS).
+
 ## 1.0.0
 
 Nouvelle interface native, pensée d'abord pour la manette.

@@ -49,6 +49,10 @@ pub struct Config {
     /// per controller in the player order); off: RetroArch's own choice.
     #[serde(default = "default_true")]
     pub retroarch_players: bool,
+    /// SteamOS / Steam (Linux): leave the controllers to Steam Input (its
+    /// virtual pads) instead of the real ones AetherPlay names and orders.
+    #[serde(default)]
+    pub steam_input: bool,
     /// Web controller page served to phone browsers (port 47820).
     #[serde(default = "default_true")]
     pub web_pad: bool,
@@ -119,6 +123,7 @@ impl Default for Config {
             pad_names: HashMap::new(),
             disabled_pads: Vec::new(),
             retroarch_players: true,
+            steam_input: false,
             web_pad: true,
             app_fullscreen: false,
             ui_scale: 0.0,

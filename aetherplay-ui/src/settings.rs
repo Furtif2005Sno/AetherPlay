@@ -887,6 +887,17 @@ impl App {
             buttons: vec![(String::new(), Act::Opt("retroarch_players"))],
             ..Default::default()
         });
+        // Started from Steam on Linux (SteamOS game mode).
+        if s.settings["under_steam"].as_bool().unwrap_or(false) {
+            v.push(Row {
+                kind: 1,
+                title: "Laisser Steam Input gérer les manettes".into(),
+                desc: "Désactivé (conseillé) : les jeux voient les vraies manettes, celles listées ici, et pas les manettes virtuelles de Steam (qui se ressemblent toutes, et rendaient les téléphones muets en jeu). Active seulement si tu veux tes réglages Steam Input dans les jeux.".into(),
+                on: s.settings["steam_input"].as_bool().unwrap_or(false),
+                buttons: vec![(String::new(), Act::Opt("steam_input"))],
+                ..Default::default()
+            });
+        }
 
         // Phones: player number of each.
         v.push(sub("Téléphones"));

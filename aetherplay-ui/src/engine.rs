@@ -215,13 +215,23 @@ pub fn era(slug: &str) -> i32 {
     }
 }
 
+/// Banner text once the game is closed and its save went (or not) to RomM.
+pub fn sync_label(sync: &Value) -> String {
+    match sync["action"].as_str().unwrap_or("") {
+        "uploaded" => "Partie terminée, sauvegarde envoyée".into(),
+        "archived" => "Partie terminée, conflit de sauvegarde".into(),
+        "failed" => "Partie terminée, sauvegarde envoyée plus tard".into(),
+        _ => "Partie terminée".into(),
+    }
+}
+
 /// French label of a launch state (same wording as the web version).
 pub fn label(st: &Value) -> String {
     if st["status"] == "running" {
         return "Bon jeu !".into();
     }
     if st["status"] == "exited" {
-        return "Partie terminée, sauvegarde envoyée".into();
+        return "Partie terminée".into();
     }
     if st["status"] == "sync" {
         return "Synchronisation de la sauvegarde…".into();

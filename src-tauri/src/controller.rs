@@ -159,6 +159,51 @@ pub struct PhoneDevice {
     pub product: u16,
 }
 
+/// Steam Input option (config `steam_input`), kept here for the detection.
+pub static STEAM_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Steam's virtual gamepad (Steam Input), as SDL ignores it: "vid/pid".
+const STEAM_VIRTUAL: &str = "0x28de/0x11ff";
+
+/// Started from Steam on Linux (SteamOS game mode, non-Steam game).
+pub fn under_steam() -> bool {
+    cfg!(target_os = "linux")
+        && ["SteamGameId", "SteamAppId", "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some())
+}
+
+/// The real controllers rather than Steam's virtual ones. Under Steam, every
+/// pad (the handheld's, an external one, and the phones' virtual pads) is
+/// wrapped in a Steam virtual Xbox 360 pad, all with one SDL guid, and the
+/// real ones are hidden from games by ids, phones' Xbox 360 ids included.
+/// So turning one off turned all of them off, and phones did nothing in
+/// games. AetherPlay names, orders and turns off controllers itself: the
+/// emulators and the detection see the real ones, like outside Steam.
+fn wants_real_pads() -> bool {
+    under_steam() && !STEAM_INPUT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `SDL_GAMECONTROLLER_IGNORE_DEVICES` to start from.
+pub fn ignore_base() -> String {
+    if wants_real_pads() {
+        STEAM_VIRTUAL.into()
+    } else {
+        std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").unwrap_or_default()
+    }
+}
+
+/// Environment of a program using SDL (emulator, detection): see `wants_real_pads`.
+pub fn real_pads(cmd: &mut std::process::Command) {
+    if !wants_real_pads() {
+        return;
+    }
+    cmd.env("SDL_GAMECONTROLLER_IGNORE_DEVICES", STEAM_VIRTUAL);
+    cmd.env("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "0");
+    cmd.env_remove("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
+    cmd.env_remove("SteamVirtualGamepadInfo");
+}
+
 /// Argument of the child process that runs the detection (see `detect`).
 pub const DETECT_ARG: &str = "--aep-detect-pads";
 
@@ -173,7 +218,9 @@ pub fn detect(lib: &Path) -> Result<Detected, String> {
 fn detect_isolated(lib: &Path) -> Result<Detected, String> {
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let child = Command::new(exe)
+    let mut cmd = Command::new(exe);
+    real_pads(&mut cmd);
+    let child = cmd
         .arg(DETECT_ARG)
         .arg(lib)
         .stdin(Stdio::null())

@@ -74,6 +74,8 @@ struct Launch {
     era: i32,
     error: String,
     running: bool,
+    /// The game was closed: only the save upload can follow.
+    exited: bool,
     /// Bumped on each change; a delayed hide only applies to its own state.
     seq: u64,
 }
@@ -955,12 +957,33 @@ impl App {
             }
             Some("launch-state") => {
                 let id = v["romId"].as_u64().unwrap_or(0);
+                // A save sent in the background (pending upload, another
+                // game): a notification, never the launch banner.
+                if v["status"] == "sync" && (!self.launch.active || self.launch.rom_id != id) {
+                    let name = match v["romName"].as_str() {
+                        Some(n) => n.to_string(),
+                        // The banner of this game already went away.
+                        None if id == self.launch.rom_id => self.launch.title.clone(),
+                        None => String::new(),
+                    };
+                    self.save_notif(&name, &v["sync"]);
+                    return;
+                }
                 if !self.launch.active || self.launch.rom_id != id {
                     self.launch.active = true;
                     self.launch.rom_id = id;
                     self.launch.title = self.game.as_ref().map(|d| d.game.name.clone()).unwrap_or_default();
+                    self.launch.exited = false;
                 }
                 self.launch.seq += 1;
+                // After the game: the upload's outcome, then the banner goes.
+                if v["status"] == "sync" && self.launch.exited {
+                    self.launch.label = engine::sync_label(&v["sync"]);
+                    let t = self.launch.title.clone();
+                    self.save_notif(&t, &v["sync"]);
+                    self.hide_launch_later(4000);
+                    return;
+                }
                 self.launch.label = engine::label(&v);
                 match v["status"].as_str() {
                     Some("downloading") => {
@@ -974,6 +997,7 @@ impl App {
                     }
                     Some("exited") => {
                         self.launch.running = true;
+                        self.launch.exited = true;
                         pad::BLOCKED.store(false, std::sync::atomic::Ordering::SeqCst);
                         self.refresh_home();
                         self.hide_launch_later(4000);
@@ -1412,10 +1436,14 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut icon_dirs = vec![manifest.join("..").join("romm-ui").join("assets").join("platforms")];
+    // Installed: the engine's resources (Windows beside the program, Mac
+    // Contents/Resources, Linux usr/lib/AetherPlay, in the AppImage too).
     if let Ok(me) = std::env::current_exe()
         && let Some(d) = me.parent()
     {
         icon_dirs.push(d.join("platforms"));
+        icon_dirs.push(d.join("..").join("Resources").join("platforms"));
+        icon_dirs.push(d.join("..").join("lib").join("AetherPlay").join("platforms"));
     }
 
     let (platforms, cont, recent) = load_home();
