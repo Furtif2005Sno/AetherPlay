@@ -89,6 +89,42 @@ export component Background inherits Rectangle {
     }
 }
 
+// Frosted top bar: smoked glass over the window's background. Slint cannot
+// blur what scrolls behind it, so the glass shows the background itself
+// (the game cover, already blurred in Rust) in place of the content, then
+// melts out in thin bands: the covers sliding under the bar dissolve into
+// the blur. `win-w` / `win-h`: the window, the background is drawn at its
+// size and place.
+export component FrostBar inherits Rectangle {
+    in property <image> art-a;
+    in property <image> art-b;
+    in property <int> art-active;
+    in property <bool> art-on;
+    in property <length> win-w;
+    in property <length> win-h;
+    in property <length> solid: 56px;
+    in property <length> fade: 24px;
+    property <int> bands: 8;
+    height: self.solid + self.fade;
+    Rectangle {
+        y: 0;
+        height: root.solid;
+        clip: true;
+        Background { x: 0; y: 0; width: root.win-w; height: root.win-h; art-a: root.art-a; art-b: root.art-b; art-active: root.art-active; art-on: root.art-on; }
+    }
+    for i in root.bands: Rectangle {
+        y: root.solid + i * root.fade / root.bands;
+        height: root.fade / root.bands + 0.5px;
+        clip: true;
+        opacity: 1 - (i + 1) / (root.bands + 1);
+        Background { x: 0; y: -parent.y; width: root.win-w; height: root.win-h; art-a: root.art-a; art-b: root.art-b; art-active: root.art-active; art-on: root.art-on; }
+    }
+    // Smoke: dark tint, strong under the buttons, gone at the bottom edge.
+    Rectangle {
+        background: @linear-gradient(180deg, #07070fc0 0%, #07070fa6 65%, #07070f59 85%, #07070f00 100%);
+    }
+}
+
 // Focus ring: brand gradient halo around a focused element.
 component FocusRing inherits Rectangle {
     in property <bool> on;

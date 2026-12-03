@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { RetroBar } from "retro.slint";
 import { DlItem, DlTrack } from "downloads.slint";
-import { Tile, KbKey, Hint, Background, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
+import { Tile, KbKey, Hint, Background, FrostBar, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
 import { SRow, SettingsView, Picker } from "settings.slint";
 import { NotesDialog, NoteLine } from "notes.slint";
 import { NotifRow, NotifMenu } from "notifs.slint";
@@ -268,9 +268,11 @@ export component AppWindow inherits Window {
     Background { art-a: root.bg-a; art-b: root.bg-b; art-active: root.bg-active; art-on: root.bg-on; }
 
     // ---------------- content ----------------
+    // The whole window: Home and Platforms scroll under the top bar's fade
+    // (their content starts 80 px down); the other pages start below it.
     Rectangle {
-        y: 80px;
-        height: parent.height - 80px;
+        y: 0;
+        height: parent.height;
         clip: true;
       TouchArea {
         scroll-event(e) => {
@@ -281,7 +283,7 @@ export component AppWindow inherits Window {
         // Home
         if root.screen == 0: Flickable {
             interactive: false;
-            content-height: 326px + 256px + 326px + 60px;
+            content-height: 80px + 326px + 256px + 326px + 60px;
             // Scroll only as much as needed to show the focused row whole.
             // Scroll decided in Rust (follows the controller/keyboard only;
             // the mouse wheel scrolls by hand).
@@ -289,6 +291,7 @@ export component AppWindow inherits Window {
             animate content-y { duration: 200ms; easing: ease-out; }
             VerticalLayout {
                 alignment: start;
+                padding-top: 80px;
                 Row {
                     title: "Continuer à jouer";
                     items: root.continue-row;
@@ -326,17 +329,17 @@ export component AppWindow inherits Window {
             interactive: false;
             property <int> rows: ceil(root.platform-grid.length / root.plat-cols);
             property <int> frow: floor(root.platform-focus / root.plat-cols);
-            content-height: 60px + self.rows * 196px + 40px;
+            content-height: 80px + 60px + self.rows * 196px + 40px;
             content-y: -root.scroll-plat-grid;
             animate content-y { duration: 200ms; easing: ease-out; }
             HorizontalLayout {
-                x: 56px; y: 8px; height: 28px; spacing: 14px; alignment: start;
+                x: 56px; y: 80px + 8px; height: 28px; spacing: 14px; alignment: start;
                 SectionTitle { text: "Plateformes"; vertical-alignment: center; }
                 Text { text: root.stats-line; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
             }
             for t[i] in root.platform-grid: PlatformTile {
                 x: 56px + mod(i, root.plat-cols) * 176px;
-                y: 60px + floor(i / root.plat-cols) * 196px;
+                y: 80px + 60px + floor(i / root.plat-cols) * 196px;
                 tile: t;
                 focused: root.zone == 1 && i == root.platform-focus;
                 clicked => { root.tile-clicked(3, i); }
@@ -346,6 +349,8 @@ export component AppWindow inherits Window {
 
         // One platform: header + virtualized game grid
         if root.screen == 2: Rectangle {
+            y: 80px;
+            height: parent.height - 80px;
             opacity: 0;
             init => { self.opacity = 1; }
             animate opacity { duration: 320ms; easing: ease-out; }
@@ -396,6 +401,8 @@ export component AppWindow inherits Window {
         // Search: field + results; the on-screen keyboard floats over them in
         // a card while it has the focus (A on the field / Up from results).
         if root.screen == 4: Rectangle {
+            y: 80px;
+            height: parent.height - 80px;
             Rectangle {
                 x: 56px;
                 y: 6px;
@@ -471,8 +478,9 @@ export component AppWindow inherits Window {
 
         // Settings
         if root.screen == 5: SettingsView {
+            y: 80px;
             width: parent.width;
-            height: parent.height;
+            height: parent.height - 80px;
             sections: root.set-sections;
             section: root.set-section;
             part: root.set-part;
@@ -493,8 +501,9 @@ export component AppWindow inherits Window {
 
         // Game page (v0.8.21 layout, ui/game.slint)
         if root.screen == 3: GamePage {
+            y: 80px;
             width: parent.width;
-            height: parent.height;
+            height: parent.height - 80px;
             view: root.game-view;
             launch: root.launch;
             active: root.zone == 1;
@@ -521,13 +530,19 @@ export component AppWindow inherits Window {
     Rectangle {
         y: 0;
         height: 80px;
-        // "Frosted" fade: opaque under the bar, gone right under its buttons
-        // (they end at 62px) so it never reaches the first section title
-        // (88px).
-        Rectangle {
+        // Smoked, blurred glass; Home and Platforms scroll under it and
+        // dissolve into the blur at its bottom edge (ends at 80 px, above
+        // the first section title).
+        FrostBar {
             y: 0;
-            height: 84px;
-            background: @linear-gradient(180deg, #07070ff0 0%, #07070fd9 70%, #07070f80 86%, #07070f00 100%);
+            solid: 56px;
+            fade: 24px;
+            win-w: root.width;
+            win-h: root.height;
+            art-a: root.bg-a;
+            art-b: root.bg-b;
+            art-active: root.bg-active;
+            art-on: root.bg-on;
         }
         // Responsive: logo left, tabs centred, status right; extras hide as
         // the window narrows so nothing is ever cut off.

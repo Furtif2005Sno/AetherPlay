@@ -10,6 +10,8 @@ Corrections.
 
 - SteamOS / Linux : la manette du téléphone (Wi-Fi) a enfin les bons boutons dans RetroArch. R ouvrait le menu et Z (L2) ne faisait rien : AetherPlay lui donne maintenant son propre profil RetroArch.
 - La fenêtre de mise à jour affiche toutes les notes de la nouvelle version (avant, une seule ligne), et la fenêtre « Nouveautés » aussi.
+- Les notes de version se lisent jusqu'à la dernière ligne (la fin restait hors d'atteinte).
+- Barre du haut en verre fumé flouté : les jeux passent dessous en se fondant dans le flou.
 
 ## 1.0.2
 

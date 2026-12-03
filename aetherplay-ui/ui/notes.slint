@@ -23,27 +23,36 @@ component NoteRow inherits VerticalLayout {
             letter-spacing: 1px;
         }
     }
-    if line.kind == 0: Text {
-        text: root.line.text;
-        color: Theme.text;
-        font-size: 15px;
-        font-weight: 600;
-        wrap: word-wrap;
-    }
-    if line.kind == 1: HorizontalLayout {
-        spacing: 12px;
-        VerticalLayout {
-            padding-top: 7px;
-            alignment: start;
-            Rectangle {
-                width: 6px;
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.brand-diag;
-            }
+    // Wrapped text: its width is set before its height is asked (in a
+    // horizontal layout the height was measured on the whole row, so long
+    // notes ended before their last lines).
+    if line.kind == 0: Rectangle {
+        height: pt.preferred-height;
+        pt := Text {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            text: root.line.text;
+            color: Theme.text;
+            font-size: 15px;
+            font-weight: 600;
+            wrap: word-wrap;
         }
-        Text {
-            horizontal-stretch: 1;
+    }
+    if line.kind == 1: Rectangle {
+        height: bt.preferred-height;
+        Rectangle {
+            x: 0;
+            y: 7px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.brand-diag;
+        }
+        bt := Text {
+            x: 18px;
+            y: 0;
+            width: parent.width - 18px;
             text: root.line.text;
             color: Theme.text-dim;
             font-size: 14px;
@@ -105,7 +114,12 @@ export component NotesDialog inherits Rectangle {
         transform-scale: shown ? 1.0 : 0.95;
         animate transform-scale { duration: 220ms; easing: ease-out; }
         width: min(640px, root.width - 48px);
-        height: min(root.height - 64px, lay.preferred-height);
+        // Heights computed here rather than by the layout, which reported
+        // the notes' preferred height (380 px) at times instead of the
+        // height left by the window: the last lines could not be reached.
+        property <length> chrome: 4px + hdr.preferred-height + 1px + 84px;
+        property <length> notes-h: max(72px, min(root.height - 64px - chrome, min(fl.content-height, 380px)));
+        height: chrome + notes-h;
         border-radius: 22px;
         background: #10101af8;
         border-width: 1px;
@@ -123,7 +137,7 @@ export component NotesDialog inherits Rectangle {
             // Brand stripe
             Rectangle { height: 4px; background: Theme.brand; }
             // Header: logo, title + version chip, intro.
-            HorizontalLayout {
+            hdr := HorizontalLayout {
                 padding-left: 28px;
                 padding-right: 28px;
                 padding-top: 22px;
@@ -180,16 +194,16 @@ export component NotesDialog inherits Rectangle {
             Rectangle { height: 1px; background: Theme.border; }
             // Notes (scrolled from Rust, wheel / stick).
             Rectangle {
-                vertical-stretch: 1;
-                min-height: 72px;
-                preferred-height: min(fl.content-height, 380px);
+                height: card.notes-h;
                 fl := Flickable {
                     x: 28px;
                     width: parent.width - 56px;
                     height: parent.height;
                     interactive: false;
                     content-width: self.width;
-                    content-height: col.preferred-height + 40px;
+                    // From where the last line really ends (the layout's preferred
+                    // height came out short on long notes).
+                    content-height: max(col.preferred-height, end.y + end.height) + 40px;
                     content-y: -min(root.scroll, max(0px, self.content-height - self.height));
                     animate content-y { duration: 180ms; easing: ease-out; }
                     property <float> ch: self.content-height / 1px;
@@ -200,8 +214,18 @@ export component NotesDialog inherits Rectangle {
                     col := VerticalLayout {
                         y: 20px;
                         width: parent.width;
+                        height: self.preferred-height;
                         spacing: 10px;
                         for l[i] in root.lines: NoteRow { line: l; first: i == 0; }
+                        end := Rectangle { height: 0px; }
+                    }
+                }
+                // The wheel goes to Rust like the controller (the Flickable
+                // would scroll by itself otherwise).
+                TouchArea {
+                    scroll-event(e) => {
+                        root.wheel(e.delta-y / 1px);
+                        accept
                     }
                 }
                 // Soft edges when there is more to read.
