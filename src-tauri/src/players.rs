@@ -245,6 +245,21 @@ pub fn retroarch(exe: &Path, phones: &[PhoneDevice]) -> Result<usize, String> {
             written += 1;
         }
     }
+    // Linux: the phones' Wi-Fi virtual controller has Xbox 360 ids, so
+    // RetroArch took the Xbox 360 profile, written for SDL's game controller
+    // numbering. When its SDL sees the pad as a plain joystick (raw evdev
+    // numbering), R opened the menu and Z (L2) did nothing. One profile for
+    // each case, both matching ids + exact name (they win over the Xbox 360
+    // profile, which only matches the ids).
+    if cfg!(target_os = "linux") {
+        for (file, cfg) in wifi_pad_profiles() {
+            let path = dir.join("sdl2").join(file);
+            if read_lines(&path).as_deref() != Some(&cfg[..]) {
+                write_lines(&path, &cfg)?;
+                written += 1;
+            }
+        }
+    }
     for phone in phones {
         let file_name: String = phone.name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
         for (driver, rx, ry) in drivers {
@@ -275,6 +290,56 @@ pub fn retroarch(exe: &Path, phones: &[PhoneDevice]) -> Result<usize, String> {
         }
     }
     Ok(written)
+}
+
+/// RetroArch sdl2 profiles of the Wi-Fi virtual controller (phone.rs):
+/// (file name, lines).
+fn wifi_pad_profiles() -> Vec<(&'static str, Vec<String>)> {
+    let head = |name: &str| {
+        vec![
+            "input_driver = \"sdl2\"".to_string(),
+            format!("input_device = \"{name}\""),
+            "input_vendor_id = \"1118\"".into(),
+            "input_product_id = \"654\"".into(),
+            "input_device_display_name = \"AetherPlay (téléphone Wi-Fi)\"".into(),
+        ]
+    };
+    let sticks = |cfg: &mut Vec<String>, rx: u32, ry: u32| {
+        for (stick, x, y) in [("l", 0, 1), ("r", rx, ry)] {
+            cfg.push(format!("input_{stick}_x_plus_axis = \"+{x}\""));
+            cfg.push(format!("input_{stick}_x_minus_axis = \"-{x}\""));
+            cfg.push(format!("input_{stick}_y_plus_axis = \"+{y}\""));
+            cfg.push(format!("input_{stick}_y_minus_axis = \"-{y}\""));
+        }
+    };
+    // Plain joystick: evdev order (South, East, North = X, West = Y, TL, TR,
+    // Select, Start, Mode, ThumbL, ThumbR), the d-pad as hat 0, axes X Y Z
+    // RX RY RZ (triggers on Z and RZ).
+    let mut raw = head(crate::controller::WIFI_PAD_NAME);
+    for (name, i) in [
+        ("b", 0), ("a", 1), ("y", 2), ("x", 3), ("l", 4), ("r", 5), ("select", 6), ("start", 7), ("menu_toggle", 8),
+        ("l3", 9), ("r3", 10),
+    ] {
+        raw.push(format!("input_{name}_btn = \"{i}\""));
+    }
+    for d in ["up", "down", "left", "right"] {
+        raw.push(format!("input_{d}_btn = \"h0{d}\""));
+    }
+    raw.push("input_l2_axis = \"+2\"".into());
+    raw.push("input_r2_axis = \"+5\"".into());
+    sticks(&mut raw, 3, 4);
+    // Game controller (with `controller::wifi_pad_mapping`): SDL's order.
+    let mut gc = head(crate::controller::WIFI_PAD_SDL_NAME);
+    for (name, i) in [
+        ("a", 1), ("b", 0), ("x", 3), ("y", 2), ("select", 4), ("menu_toggle", 5), ("start", 6), ("l3", 7),
+        ("r3", 8), ("l", 9), ("r", 10), ("up", 11), ("down", 12), ("left", 13), ("right", 14),
+    ] {
+        gc.push(format!("input_{name}_btn = \"{i}\""));
+    }
+    gc.push("input_l2_axis = \"+4\"".into());
+    gc.push("input_r2_axis = \"+5\"".into());
+    sticks(&mut gc, 2, 3);
+    vec![("AetherPlay_Manette_WiFi.cfg", raw), ("AetherPlay_Manette_WiFi_SDL.cfg", gc)]
 }
 
 fn retroarch_autoconfig_dir(exe: &Path) -> Option<PathBuf> {
@@ -334,6 +399,32 @@ mod tests {
         let core = std::fs::read_to_string(root.join("Config/Dolphin.ini")).unwrap();
         assert!(core.contains("SIDevice0 = 6") && core.contains("SIDevice1 = 6"));
         assert!(dolphin(&gc, &pads).unwrap().is_empty());
+    }
+
+    #[test]
+    fn retroarch_wifi_pad_profiles() {
+        let p = wifi_pad_profiles();
+        let get = |cfg: &[String], key: &str| {
+            cfg.iter().find_map(|l| l.strip_prefix(&format!("{key} = \"")).map(|v| v.trim_end_matches('"').to_string()))
+        };
+        let (raw, gc) = (&p[0].1, &p[1].1);
+        // Unique names: the profile is picked by ids + name.
+        assert_eq!(get(raw, "input_device").as_deref(), Some(crate::controller::WIFI_PAD_NAME));
+        assert_eq!(get(gc, "input_device").as_deref(), Some(crate::controller::WIFI_PAD_SDL_NAME));
+        assert_eq!(get(raw, "input_vendor_id").as_deref(), Some("1118"));
+        assert_eq!(get(raw, "input_product_id").as_deref(), Some("654"));
+        // Raw evdev: R is TR (5), the menu is Mode (8), Z / L2 the Z axis.
+        assert_eq!(get(raw, "input_r_btn").as_deref(), Some("5"));
+        assert_eq!(get(raw, "input_menu_toggle_btn").as_deref(), Some("8"));
+        assert_eq!(get(raw, "input_l2_axis").as_deref(), Some("+2"));
+        assert_eq!(get(raw, "input_up_btn").as_deref(), Some("h0up"));
+        assert_eq!(get(raw, "input_r_y_plus_axis").as_deref(), Some("+4"));
+        // Game controller: SDL's numbering.
+        assert_eq!(get(gc, "input_r_btn").as_deref(), Some("10"));
+        assert_eq!(get(gc, "input_menu_toggle_btn").as_deref(), Some("5"));
+        assert_eq!(get(gc, "input_l2_axis").as_deref(), Some("+4"));
+        // The SDL mapping gives the controller the game controller profile's name.
+        assert!(crate::controller::wifi_pad_mapping().contains(&format!(",{},", crate::controller::WIFI_PAD_SDL_NAME)));
     }
 
     #[test]

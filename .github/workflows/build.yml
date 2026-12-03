@@ -262,6 +262,9 @@ jobs:
         # Fixed names keep the .../releases/latest/download/<name> links stable
         # across versions, so a direct download link never has to change.
         run: |
+          # This version's section of the changelog: shown by AetherPlay in its
+          # update window (latest.json) and on the release page.
+          awk -v v="## ${TAG#v}" '$0 == v {on=1; next} /^## / {on=0} on' aetherplay-ui/CHANGELOG.md > changes.md
           # latest.json: what AetherPlay checks for automatic updates.
           BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           EXTRA=""
@@ -273,7 +276,8 @@ jobs:
               --arg mac "$(cat installers/AetherPlay.app.tar.gz.sig)" \
               --arg linux "$(cat installers/*.AppImage.sig)" \
               --arg base "$BASE" \
-              '{version: $version, pub_date: $date, notes: "AetherPlay \($version)", platforms: {
+              --rawfile notes changes.md \
+              '{version: $version, pub_date: $date, notes: (if ($notes | length) > 10 then $notes else "AetherPlay \($version)" end), platforms: {
                  "windows-x86_64": {signature: $win, url: "\($base)/AetherPlay-Windows.msi"},
                  "darwin-aarch64": {signature: $mac, url: "\($base)/AetherPlay-Mac.app.tar.gz"},
                  "linux-x86_64": {signature: $linux, url: "\($base)/AetherPlay-SteamOS.AppImage"}}}' \
@@ -287,7 +291,7 @@ jobs:
           mv installers/*.AppImage installers/AetherPlay-SteamOS.AppImage
           mv installers/*.apk installers/AetherPlay-Android.apk
           # Notes: this version's section of the changelog, then how to install.
-          awk -v v="## ${TAG#v}" '$0 == v {on=1; next} /^## / {on=0} on' aetherplay-ui/CHANGELOG.md > notes.md
+          cp changes.md notes.md
           { echo; echo "### Installation"; echo; echo "$INSTALL"; } >> notes.md
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
           gh release create "$TAG" installers/AetherPlay-Windows.msi installers/AetherPlay-Mac.dmg installers/AetherPlay-SteamOS.AppImage installers/AetherPlay-Android.apk installers/AetherPlay-iOS.ipa $EXTRA \

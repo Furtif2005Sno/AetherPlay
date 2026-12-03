@@ -1242,6 +1242,11 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                         shell::log(&app, &format!("manette : {name}"));
                     }
                     phone_mappings = mappings;
+                    // Linux RetroArch: the Wi-Fi phones' controller under its
+                    // own name (see players::retroarch).
+                    if cfg!(target_os = "linux") && emu.id == "retroarch" && phone::virtual_count() > 0 {
+                        phone_mappings.push(controller::wifi_pad_mapping());
+                    }
                 }
                 Err(e) => shell::log(&app, &format!("manette : {e}")),
             }

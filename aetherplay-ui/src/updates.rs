@@ -120,10 +120,13 @@ impl App {
         let pending = prefs.pending_notes.take().filter(|(v, _)| base(v) == base(VERSION));
         prefs.seen_version = VERSION.to_string();
         settings::save_prefs(prefs);
-        let notes = pending
+        // The notes shipped inside this version first (the update's own
+        // notes were a single line up to 1.0.2), else those kept at install.
+        let notes = sections()
+            .into_iter()
+            .find(|(v, n)| base(v) == base(VERSION) && !lines(n).is_empty())
             .map(|(_, n)| n)
-            .filter(|n| !n.trim().is_empty())
-            .or_else(|| sections().into_iter().find(|(v, _)| base(v) == base(VERSION)).map(|(_, n)| n));
+            .or_else(|| pending.map(|(_, n)| n).filter(|n| !n.trim().is_empty()));
         // A fresh install sees its notes too (there is no older version to compare).
         let Some(notes) = notes else { return };
         let _ = first_run;

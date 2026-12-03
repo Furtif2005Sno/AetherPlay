@@ -4,6 +4,13 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.3
+
+Corrections.
+
+- SteamOS / Linux : la manette du téléphone (Wi-Fi) a enfin les bons boutons dans RetroArch. R ouvrait le menu et Z (L2) ne faisait rien : AetherPlay lui donne maintenant son propre profil RetroArch.
+- La fenêtre de mise à jour affiche toutes les notes de la nouvelle version (avant, une seule ligne), et la fenêtre « Nouveautés » aussi.
+
 ## 1.0.2
 
 Nouvelle manette téléphone.

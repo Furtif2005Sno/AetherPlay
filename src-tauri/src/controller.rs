@@ -140,6 +140,25 @@ pub fn phone_mapping(guid: &str) -> String {
     format!("{guid},{PHONE_NAME},{PHONE_MAPPING},")
 }
 
+/// Linux: name of the phones' Wi-Fi virtual controller (phone.rs), as the
+/// system lists it (an Xbox 360 pad for every program).
+pub const WIFI_PAD_NAME: &str = "AetherPlay Manette (Wi-Fi)";
+/// The same controller once SDL gives it the mapping below (RetroArch only),
+/// so its RetroArch profile is told apart from the raw one and from real
+/// Xbox 360 pads.
+pub const WIFI_PAD_SDL_NAME: &str = "AetherPlay Manette Wi-Fi";
+
+/// SDL mapping of the Wi-Fi virtual controller: its evdev ids (bus USB,
+/// 045e:028e, version 0x0110; any name checksum) and the Xbox 360 layout it
+/// copies (same buttons and axes as the xpad driver).
+pub fn wifi_pad_mapping() -> String {
+    format!(
+        "030000005e0400008e02000010010000,{WIFI_PAD_SDL_NAME},a:b0,b:b1,x:b2,y:b3,back:b6,guide:b8,start:b7,\
+leftstick:b9,rightstick:b10,leftshoulder:b4,rightshoulder:b5,dpup:h0.1,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,\
+leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5,platform:Linux,"
+    )
+}
+
 /// What SDL sees: the gamepads, and SDL mappings for Android controllers
 /// connected over Bluetooth (SDL does not know them; the emulators get these
 /// through SDL_GAMECONTROLLERCONFIG).
