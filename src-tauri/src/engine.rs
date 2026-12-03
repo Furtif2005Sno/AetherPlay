@@ -67,8 +67,9 @@ pub fn start(app: AppHandle) {
             let tx = tx.clone();
             tauri::async_runtime::spawn(async move {
                 serve(app.clone(), sock, tx).await;
-                // The interface is gone: quit once no game is starting or running.
-                while crate::LAUNCHING.load(std::sync::atomic::Ordering::SeqCst) {
+                // The interface is gone: quit once no game is starting or
+                // running (an update being installed quits by itself).
+                while crate::LAUNCHING.load(std::sync::atomic::Ordering::SeqCst) || crate::updater::applying() {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 }
                 app.exit(0);
@@ -200,6 +201,8 @@ async fn call(app: AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "update_check" => crate::updater::check_now(&app).await.and_then(val),
         "update_later" => val(crate::updater::postpone()),
         "update_install" => crate::updater::install(&app).await.and_then(val),
+        "update_download" => crate::updater::download(&app).await.and_then(val),
+        "update_apply" => crate::updater::apply(&app).and_then(val),
         "phone_status" => val(crate::phone_status(app)),
         "phone_forget" => crate::phone_forget(app).and_then(val),
         "phone_set_player" => {

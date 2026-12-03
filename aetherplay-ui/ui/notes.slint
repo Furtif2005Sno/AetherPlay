@@ -1,22 +1,96 @@
-// Update / patch-notes window (v0.8.21 update pop-up, with the notes):
-// "Mise à jour disponible" (Plus tard / Installer et redémarrer), the
-// "Nouveautés" shown once after an update, and the full changelog.
+// Update / patch-notes window: "Mise à jour disponible" (Plus tard /
+// Installer et redémarrer, then the download progress), the "Nouveautés"
+// shown once after an update, and the full changelog.
+// Everything sits in layouts (header, notes, footer), so a long title, a
+// wrapped intro or an error never runs over the notes.
 import { Theme } from "theme.slint";
+
+// One line of the notes: 0 paragraph, 1 bullet, 2 heading (a version).
+export struct NoteLine { kind: int, text: string }
+
+component NoteRow inherits VerticalLayout {
+    in property <NoteLine> line;
+    in property <bool> first;
+    if line.kind == 2: VerticalLayout {
+        padding-top: root.first ? 0px : 14px;
+        spacing: 8px;
+        if !root.first: Rectangle { height: 1px; background: Theme.border; }
+        Text {
+            text: root.line.text;
+            color: #b98cff;
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 1px;
+        }
+    }
+    if line.kind == 0: Text {
+        text: root.line.text;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 600;
+        wrap: word-wrap;
+    }
+    if line.kind == 1: HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            padding-top: 7px;
+            alignment: start;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.brand-diag;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.line.text;
+            color: Theme.text-dim;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component DialogButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> focused;
+    callback clicked();
+    width: bt.preferred-width + 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: primary
+        ? (ta.has-hover || focused ? @linear-gradient(90deg, #9a4cf5 0%, #ff8a2a 100%) : Theme.brand)
+        : (ta.has-hover || focused ? #ffffff1c : Theme.elevated);
+    border-width: focused ? 2px : primary ? 0px : 1px;
+    border-color: focused ? white : Theme.border-strong;
+    transform-scale: ta.pressed ? 0.95 : focused ? 1.04 : 1.0;
+    animate border-color { duration: 150ms; }
+    animate transform-scale { duration: 160ms; easing: ease-out; }
+    bt := Text { text: root.text; color: white; font-size: 15px; font-weight: 700; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 export component NotesDialog inherits Rectangle {
     in property <string> title;
     in property <string> intro;
-    in property <string> body;
+    in property <string> chip;          // "1.0.1 → 1.0.2", "1.0.2"…
+    in property <[NoteLine]> lines;
     in property <[string]> buttons;
     in property <int> fidx;
     in property <float> progress: -1;   // 0..1 while installing
+    in property <string> status;        // text over the progress bar
     in property <string> error;
     in property <length> scroll;
     callback clicked(int);
     callback wheel(float);
     callback metrics(float, float);
 
-    background: #000000c0;
+    background: #000000b8;
     opacity: 0;
     init => { self.opacity = 1; card.shown = true; }
     animate opacity { duration: 180ms; }
@@ -28,13 +102,12 @@ export component NotesDialog inherits Rectangle {
     }
     card := Rectangle {
         in-out property <bool> shown;
-        transform-scale: shown ? 1.0 : 0.94;
+        transform-scale: shown ? 1.0 : 0.95;
         animate transform-scale { duration: 220ms; easing: ease-out; }
-        width: min(720px, root.width - 80px);
-        height: min(root.height - 120px, 140px + col-h + 96px);
-        property <length> col-h: max(60px, min(fl.content-height, 420px));
+        width: min(640px, root.width - 48px);
+        height: min(root.height - 64px, lay.preferred-height);
         border-radius: 22px;
-        background: #11111bf7;
+        background: #10101af8;
         border-width: 1px;
         border-color: Theme.border-strong;
         drop-shadow-blur: 60px;
@@ -46,90 +119,164 @@ export component NotesDialog inherits Rectangle {
                 accept
             }
         }
-        // Brand stripe
-        Rectangle { y: 0; height: 4px; background: Theme.brand; }
-        VerticalLayout {
-            x: 32px;
-            y: 28px;
-            width: parent.width - 64px;
-            spacing: 8px;
-            Text { text: root.title; color: Theme.text; font-size: 23px; font-weight: 800; wrap: word-wrap; }
-            if root.intro != "": Text { text: root.intro; color: Theme.text-dim; font-size: 15px; wrap: word-wrap; }
-        }
-        fl := Flickable {
-            x: 32px;
-            y: 112px;
-            width: parent.width - 64px;
-            height: parent.height - 112px - 96px;
-            interactive: false;
-            content-width: self.width;
-            content-height: tx.preferred-height + 8px;
-            content-y: -min(root.scroll, max(0px, self.content-height - self.height));
-            animate content-y { duration: 180ms; easing: ease-out; }
-            property <float> ch: self.content-height / 1px;
-            property <float> vh: self.height / 1px;
-            changed ch => { root.metrics(self.ch, self.vh); }
-            changed vh => { root.metrics(self.ch, self.vh); }
-            init => { root.metrics(self.ch, self.vh); }
-            tx := Text {
-                width: parent.width - 8px;
-                text: root.body;
-                color: Theme.text-dim;
-                font-size: 14px;
-                wrap: word-wrap;
-            }
-        }
-        // Bottom: progress or error, then the buttons.
-        Rectangle {
-            y: parent.height - 96px;
-            height: 96px;
-            background: #0b0b14;
-            Rectangle { y: 0; height: 1px; background: Theme.border; }
-            if root.progress >= 0: Rectangle {
-                x: 32px;
-                y: 20px;
-                width: parent.width - 64px;
-                height: 8px;
-                border-radius: 4px;
-                background: #ffffff14;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * clamp(root.progress, 0, 1);
-                    border-radius: 4px;
-                    background: Theme.brand;
-                    animate width { duration: 250ms; }
+        lay := VerticalLayout {
+            // Brand stripe
+            Rectangle { height: 4px; background: Theme.brand; }
+            // Header: logo, title + version chip, intro.
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                padding-top: 22px;
+                padding-bottom: 20px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: start;
+                    Rectangle {
+                        width: 52px;
+                        height: 52px;
+                        border-radius: 16px;
+                        background: #ffffff0a;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Image { source: @image-url("assets/logo.svg"); width: 34px; height: 34px; }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.title;
+                            color: Theme.text;
+                            font-size: 22px;
+                            font-weight: 800;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                        if root.chip != "": VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 26px;
+                                width: ct.preferred-width + 22px;
+                                border-radius: 13px;
+                                background: #8833EF26;
+                                border-width: 1px;
+                                border-color: #8833EF80;
+                                ct := Text { text: root.chip; color: #d9c2ff; font-size: 13px; font-weight: 700; }
+                            }
+                        }
+                    }
+                    if root.intro != "": Text {
+                        text: root.intro;
+                        color: Theme.text-muted;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
                 }
             }
-            if root.error != "": Text {
-                x: 32px;
-                y: 12px;
-                width: parent.width - 64px;
-                text: root.error;
-                color: Theme.red;
-                font-size: 13px;
-                overflow: elide;
+            Rectangle { height: 1px; background: Theme.border; }
+            // Notes (scrolled from Rust, wheel / stick).
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 72px;
+                preferred-height: min(fl.content-height, 380px);
+                fl := Flickable {
+                    x: 28px;
+                    width: parent.width - 56px;
+                    height: parent.height;
+                    interactive: false;
+                    content-width: self.width;
+                    content-height: col.preferred-height + 40px;
+                    content-y: -min(root.scroll, max(0px, self.content-height - self.height));
+                    animate content-y { duration: 180ms; easing: ease-out; }
+                    property <float> ch: self.content-height / 1px;
+                    property <float> vh: self.height / 1px;
+                    changed ch => { root.metrics(self.ch, self.vh); }
+                    changed vh => { root.metrics(self.ch, self.vh); }
+                    init => { root.metrics(self.ch, self.vh); }
+                    col := VerticalLayout {
+                        y: 20px;
+                        width: parent.width;
+                        spacing: 10px;
+                        for l[i] in root.lines: NoteRow { line: l; first: i == 0; }
+                    }
+                }
+                // Soft edges when there is more to read.
+                property <length> hidden: fl.content-height - fl.height;
+                if hidden > 1px && root.scroll < hidden - 1px: Rectangle {
+                    y: parent.height - 52px;
+                    height: 52px;
+                    background: @linear-gradient(180deg, #10101a00 0%, #10101ae0 60%, #10101a 100%);
+                }
+                if hidden > 1px && root.scroll > 1px: Rectangle {
+                    y: 0;
+                    height: 24px;
+                    background: @linear-gradient(180deg, #10101af0 0%, #10101a00 100%);
+                }
             }
-            HorizontalLayout {
-                x: parent.width - self.preferred-width - 28px;
-                width: self.preferred-width;
-                y: 40px;
-                height: 44px;
-                spacing: 12px;
-                for b[i] in root.buttons: Rectangle {
-                    property <bool> primary: i == root.buttons.length - 1 && root.buttons.length > 1;
-                    property <bool> f: root.fidx == i;
-                    width: bt.preferred-width + 40px;
-                    border-radius: 22px;
-                    background: primary ? (ta.has-hover || f ? #9a4cf5 : Theme.violet) : (ta.has-hover || f ? #ffffff1c : Theme.elevated);
-                    border-width: f ? 2px : 1px;
-                    border-color: f ? white : primary ? Theme.violet : Theme.border-strong;
-                    transform-scale: ta.pressed ? 0.95 : f ? 1.05 : 1.0;
-                    animate background, border-color { duration: 150ms; }
-                    animate transform-scale { duration: 160ms; easing: ease-out; }
-                    bt := Text { text: b; color: white; font-size: 15px; font-weight: 700; }
-                    ta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.clicked(i); }
+            // Footer: the download progress, or an error and the buttons.
+            Rectangle {
+                height: 84px;
+                background: #0b0b14;
+                Rectangle { y: 0; height: 1px; background: Theme.border; }
+                if root.progress >= 0: VerticalLayout {
+                    padding-left: 28px;
+                    padding-right: 28px;
+                    alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.status;
+                            color: Theme.text-dim;
+                            font-size: 14px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Math.round(clamp(root.progress, 0, 1) * 100) + " %";
+                            color: Theme.text;
+                            font-size: 14px;
+                            font-weight: 800;
+                        }
+                    }
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: #ffffff14;
+                        Rectangle {
+                            x: 0;
+                            width: max(8px, parent.width * clamp(root.progress, 0, 1));
+                            border-radius: 4px;
+                            background: Theme.brand;
+                            animate width { duration: 250ms; }
+                        }
+                    }
+                }
+                if root.progress < 0: HorizontalLayout {
+                    padding-left: 28px;
+                    padding-right: 24px;
+                    spacing: 16px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.error;
+                        color: Theme.red;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    for b[i] in root.buttons: VerticalLayout {
+                        alignment: center;
+                        DialogButton {
+                            text: b;
+                            primary: i == root.buttons.length - 1 && root.buttons.length > 1;
+                            focused: root.fidx == i;
+                            clicked => { root.clicked(i); }
+                        }
                     }
                 }
             }

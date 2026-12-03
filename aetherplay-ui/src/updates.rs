@@ -24,7 +24,10 @@ pub struct Dialog {
     pub kind: Kind,
     pub title: String,
     pub intro: String,
-    pub body: String,
+    /// Version chip beside the title.
+    pub chip: String,
+    /// The notes: (kind, text), kind 0 paragraph, 1 bullet, 2 heading.
+    pub lines: Vec<(i32, String)>,
     pub buttons: Vec<&'static str>,
 }
 
@@ -38,37 +41,53 @@ pub struct State {
     /// Offered update: version, notes.
     pub offer: Option<(String, String)>,
     pub progress: Option<f32>,
+    /// Text over the progress bar.
+    pub status: String,
     pub error: String,
     pub checked: bool,
     /// The update is installing: this window closes.
     pub leaving: bool,
 }
 
-/// Markdown release notes as plain text for the window.
-pub fn plain(md: &str) -> String {
-    let mut out = Vec::new();
+/// Inline markdown removed: **bold**, `code`, [text](link).
+fn inline(t: &str) -> String {
+    let mut t = t.replace("**", "").replace('`', "");
+    while let Some(a) = t.find('[') {
+        let Some(m) = t[a..].find("](").map(|m| a + m) else { break };
+        let Some(e) = t[m..].find(')').map(|e| m + e) else { break };
+        t = format!("{}{}{}", &t[..a], &t[a + 1..m], &t[e + 1..]);
+    }
+    t.trim().to_string()
+}
+
+/// Markdown release notes as lines for the window: (kind, text), kind 0
+/// paragraph, 1 bullet, 2 heading. Wrapped lines are joined back.
+pub fn lines(md: &str) -> Vec<(i32, String)> {
+    let mut out: Vec<(i32, String)> = Vec::new();
+    let mut open = false; // the last line may continue
     for line in md.lines() {
-        let t = line.trim_end();
-        let lead = t.trim_start();
-        let text = if let Some(h) = lead.strip_prefix('#') {
-            let h = h.trim_start_matches('#').trim();
-            if !out.is_empty() {
-                out.push(String::new());
-            }
-            h.to_uppercase()
+        let lead = line.trim_start();
+        let indented = lead.len() < line.len();
+        if lead.trim().is_empty() {
+            open = false;
+            continue;
+        }
+        if let Some(h) = lead.strip_prefix('#') {
+            out.push((2, inline(h.trim_start_matches('#')).to_uppercase()));
+            open = false;
         } else if let Some(item) = lead.strip_prefix("- ").or_else(|| lead.strip_prefix("* ")) {
-            format!("•  {item}")
+            out.push((1, inline(item)));
+            open = true;
+        } else if open && let Some(last) = out.last_mut().filter(|l| l.0 == 0 || (l.0 == 1 && indented)) {
+            last.1.push(' ');
+            last.1.push_str(&inline(lead));
         } else {
-            lead.to_string()
-        };
-        out.push(text.replace("**", "").replace('`', ""));
+            out.push((0, inline(lead)));
+            open = true;
+        }
     }
-    // No more than one empty line in a row.
-    let mut s = out.join("\n");
-    while s.contains("\n\n\n") {
-        s = s.replace("\n\n\n", "\n\n");
-    }
-    s.trim().to_string()
+    out.retain(|l| !l.1.is_empty());
+    out
 }
 
 /// Sections of CHANGELOG.md: (version, notes).
@@ -110,9 +129,10 @@ impl App {
         let _ = first_run;
         self.upd.dialog = Some(Dialog {
             kind: Kind::News,
-            title: format!("Nouveautés d'AetherPlay {}", base(VERSION)),
-            intro: "AetherPlay a été mis à jour. Voici ce qui change :".into(),
-            body: plain(&notes),
+            title: "Nouveautés".into(),
+            intro: "AetherPlay a été mis à jour. Voici ce qui change.".into(),
+            chip: base(VERSION).to_string(),
+            lines: lines(&notes),
             buttons: vec!["Fermer"],
         });
         self.upd.focus = 0;
@@ -129,19 +149,22 @@ impl App {
         if self.launch.active || self.upd.dialog.as_ref().is_some_and(|d| d.kind == Kind::Offer) {
             return;
         }
-        let body = if notes.trim().is_empty() { "Pas de notes pour cette version.".to_string() } else { plain(&notes) };
+        let mut body = lines(&notes);
+        if body.is_empty() {
+            body.push((0, "Pas de notes pour cette version.".into()));
+        }
         self.upd.dialog = Some(Dialog {
             kind: Kind::Offer,
             title: "Mise à jour disponible".into(),
-            intro: format!(
-                "AetherPlay {version} est disponible (version actuelle : {current}). L'installation prend une minute, puis AetherPlay redémarre."
-            ),
-            body,
+            intro: "L'installation prend une minute, puis AetherPlay redémarre tout seul.".into(),
+            chip: format!("{} → {}", base(&current), base(version)),
+            lines: body,
             buttons: vec!["Plus tard", "Installer et redémarrer"],
         });
         self.upd.focus = 1;
         self.upd.scroll = 0.0;
         self.upd.error.clear();
+        self.upd.status.clear();
         self.upd.progress = None;
     }
 
@@ -185,8 +208,9 @@ impl App {
         self.upd.dialog = Some(Dialog {
             kind: Kind::Changelog,
             title: "Notes de version".into(),
-            intro: format!("Version installée : {}", VERSION),
-            body: plain(&body),
+            intro: "Ce qui a changé à chaque version d'AetherPlay.".into(),
+            chip: format!("{} installée", base(VERSION)),
+            lines: lines(&body),
             buttons: vec!["Fermer"],
         });
         self.upd.focus = 0;
@@ -196,23 +220,15 @@ impl App {
     pub fn update_progress(&mut self, v: &Value) {
         let done = v["done"].as_f64().unwrap_or(0.0);
         let total = v["total"].as_f64().filter(|t| *t > 0.0);
-        // Downloaded: the engine installs it and starts AetherPlay again (with
-        // the new interface), so this one leaves the files free and goes.
-        if total.is_some_and(|t| done >= t) && !self.upd.leaving {
-            self.upd.leaving = true;
-            std::thread::spawn(|| {
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                std::process::exit(0);
-            });
+        if self.upd.leaving {
+            return;
         }
         self.upd.progress = Some(total.map(|t| (done / t) as f32).unwrap_or(0.5));
-        if let Some(d) = self.upd.dialog.as_mut() {
-            d.intro = match total {
-                Some(t) if done >= t => "Installation… AetherPlay redémarre tout seul.".into(),
-                Some(t) => format!("Téléchargement : {:.0} / {:.0} Mo", done / 1e6, t / 1e6),
-                None => format!("Téléchargement : {:.0} Mo", done / 1e6),
-            };
-        }
+        self.upd.status = match total {
+            Some(t) if done >= t => "Installation… AetherPlay redémarre tout seul.".into(),
+            Some(t) => format!("Téléchargement  ·  {:.0} / {:.0} Mo", done / 1e6, t / 1e6),
+            None => format!("Téléchargement  ·  {:.0} Mo", done / 1e6),
+        };
     }
 
     fn update_install(&mut self) {
@@ -221,20 +237,44 @@ impl App {
         self.set.prefs.pending_notes = Some((version, notes));
         settings::save_prefs(&self.set.prefs);
         self.upd.progress = Some(0.0);
+        self.upd.status = "Téléchargement de la mise à jour…".into();
         self.upd.error.clear();
         if let Some(d) = self.upd.dialog.as_mut() {
-            d.intro = "Téléchargement de la mise à jour…".into();
+            d.title = "Mise à jour en cours".into();
+            d.intro = "Laisse AetherPlay ouvert : il se ferme et redémarre tout seul à la fin.".into();
             d.buttons = vec![];
         }
+        // 1. The engine downloads it (progress events); 2. "update_apply":
+        // it answers, waits for this window to close (Windows replaces its
+        // files), installs and opens AetherPlay again. Closing only on that
+        // answer: the engine never seems to stop under our feet.
         rt().spawn(async move {
-            let r = engine::call("update_install", Value::Null).await;
+            let r = match engine::call("update_download", Value::Null).await {
+                Ok(_) => {
+                    post(|app| {
+                        app.upd.leaving = true;
+                        app.upd.progress = Some(1.0);
+                        app.upd.status = "Installation… AetherPlay redémarre tout seul.".into();
+                    });
+                    engine::leaving();
+                    engine::call("update_apply", Value::Null).await
+                }
+                Err(e) => Err(e),
+            };
+            if r.is_ok() {
+                std::process::exit(0);
+            }
             post(move |app| {
+                app.upd.leaving = false;
+                engine::stay();
                 if let Err(e) = r {
                     app.set.prefs.pending_notes = None;
                     settings::save_prefs(&app.set.prefs);
                     app.upd.progress = None;
                     app.upd.error = format!("Mise à jour impossible : {e}");
                     if let Some(d) = app.upd.dialog.as_mut() {
+                        d.title = "Mise à jour disponible".into();
+                        d.intro = "L'installation prend une minute, puis AetherPlay redémarre tout seul.".into();
                         d.buttons = vec!["Plus tard", "Réessayer"];
                     }
                 }
@@ -302,7 +342,10 @@ impl App {
                 ui.set_notes_open(true);
                 ui.set_notes_title(d.title.clone().into());
                 ui.set_notes_intro(d.intro.clone().into());
-                ui.set_notes_body(d.body.clone().into());
+                ui.set_notes_chip(d.chip.clone().into());
+                let l: Vec<NoteLine> = d.lines.iter().map(|(k, t)| NoteLine { kind: *k, text: t.into() }).collect();
+                sync(&self.models.notes_lines, l);
+                ui.set_notes_status(self.upd.status.clone().into());
                 let b: Vec<SharedString> = d.buttons.iter().map(|s| SharedString::from(*s)).collect();
                 sync(&self.models.notes_buttons, b);
                 ui.set_notes_focus(self.upd.focus);
@@ -350,5 +393,71 @@ impl App {
         if let Some((version, notes)) = self.upd.offer.clone() {
             self.update_offer(&json!({ "version": version, "notes": notes }));
         }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl App {
+    /// AETHERPLAY_SIM_UPDATE=offer|download|install|error|news|changelog
+    /// (debug builds): shows the window in that state, to check its look.
+    pub fn sim_update(&mut self, mode: &str) {
+        let notes = sections().into_iter().next().map(|(_, n)| n).unwrap_or_default();
+        match mode {
+            "news" => {
+                self.set.prefs.seen_version.clear();
+                self.updates_startup();
+            }
+            "changelog" => self.show_changelog(),
+            _ => {
+                self.update_offer(&json!({ "version": "1.0.2", "notes": notes, "current": VERSION }));
+                let d = self.upd.dialog.as_mut().unwrap();
+                match mode {
+                    "download" | "install" => {
+                        d.buttons.clear();
+                        d.title = "Mise à jour en cours".into();
+                        d.intro = "Laisse AetherPlay ouvert : il se ferme et redémarre tout seul à la fin.".into();
+                        let done = if mode == "install" { 1.0 } else { 0.42 };
+                        self.upd.progress = Some(done as f32);
+                        self.upd.status = if mode == "install" {
+                            "Installation… AetherPlay redémarre tout seul.".into()
+                        } else {
+                            "Téléchargement  ·  31 / 74 Mo".into()
+                        };
+                    }
+                    "error" => {
+                        d.buttons = vec!["Plus tard", "Réessayer"];
+                        self.upd.error = "Mise à jour impossible : la connexion au serveur de mises à jour a échoué.".into();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_lines() {
+        let md = "## 1.0.2\n\nNouvelle **manette**.\n\n- Un [lien](https://x) et `code`\n  qui continue\n- Deux\n\nFin\nsur deux lignes";
+        assert_eq!(
+            lines(md),
+            vec![
+                (2, "1.0.2".into()),
+                (0, "Nouvelle manette.".into()),
+                (1, "Un lien et code qui continue".into()),
+                (1, "Deux".into()),
+                (0, "Fin sur deux lignes".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn changelog_parses() {
+        let s = sections();
+        assert!(s.iter().any(|(v, _)| base(v) == base(VERSION)));
+        assert!(s.iter().all(|(_, n)| !lines(n).is_empty()));
     }
 }

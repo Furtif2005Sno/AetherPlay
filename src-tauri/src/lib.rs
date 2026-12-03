@@ -2086,6 +2086,12 @@ pub fn open_v1() -> bool {
     if std::env::args().skip(1).any(|a| a == "--engine" || a == "--classic") {
         return false;
     }
+    spawn_ui()
+}
+
+/// Starts the native interface installed beside this program (false when
+/// there is none).
+pub fn spawn_ui() -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
     let ui = me.with_file_name(if cfg!(windows) { "aetherplay-ui.exe" } else { "aetherplay-ui" });
     if !ui.exists() {
@@ -2138,6 +2144,7 @@ pub fn run() {
                 bt_phone::spawn(app.handle().clone());
                 bt_link::spawn(app.handle().clone());
                 updater::spawn(app.handle().clone());
+                updater::reopen_after_update(app.handle());
                 return Ok(());
             }
             shell::create_main_window(app.handle())?;

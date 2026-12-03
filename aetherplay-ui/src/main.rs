@@ -161,6 +161,7 @@ struct Models {
     notif_rows: Rc<VecModel<NotifRow>>,
     toasts: Rc<VecModel<ToastView>>,
     notes_buttons: Rc<VecModel<SharedString>>,
+    notes_lines: Rc<VecModel<NoteLine>>,
 }
 
 /// Replaces a model's rows, touching only those that changed (keeps the
@@ -1402,8 +1403,67 @@ fn french_date(now: chrono::DateTime<chrono::Local>) -> String {
 
 // ------------------------------------------------------------------ main
 
+/// Local port held by the running interface (one at a time); another one
+/// when Windows reserves it, written to `ui.port`.
+const INSTANCE_PORT: u16 = 47832;
+
+fn instance_port_file() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_default().join(romm::APP_ID).join("ui.port")
+}
+
+/// One interface at a time: started again (shortcut clicked twice, a
+/// leftover restart), it brings the open one to the front and quits. When
+/// nothing answers as an AetherPlay interface, it just runs.
+fn single_instance() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::time::Duration;
+    let saved = std::fs::read_to_string(instance_port_file()).ok().and_then(|p| p.trim().parse::<u16>().ok());
+    for port in saved.into_iter().chain([INSTANCE_PORT]) {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        if let Ok(mut s) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+            let _ = s.write_all(b"show
+");
+            let mut buf = [0u8; 16];
+            let n = s.read(&mut buf).unwrap_or(0);
+            if buf[..n].starts_with(b"aetherplay-ui") {
+                std::process::exit(0);
+            }
+        }
+    }
+    let Ok(listener) =
+        std::net::TcpListener::bind(("127.0.0.1", INSTANCE_PORT)).or_else(|_| std::net::TcpListener::bind(("127.0.0.1", 0)))
+    else {
+        return;
+    };
+    if let Ok(a) = listener.local_addr() {
+        let f = instance_port_file();
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(f, a.port().to_string());
+    }
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut line = String::new();
+            let _ = BufReader::new(&s).read_line(&mut line);
+            let _ = (&s).write_all(b"aetherplay-ui
+");
+            if line.trim() == "show" {
+                post(|app| {
+                    let w = app.ui.window();
+                    w.set_minimized(false);
+                    let _ = w.show();
+                });
+            }
+        }
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let started = std::time::Instant::now();
+    single_instance();
     settings::startup_scale();
     let ui = AppWindow::new()?;
     let models = Models {
@@ -1418,6 +1478,7 @@ fn main() -> Result<(), slint::PlatformError> {
         picker: Rc::new(VecModel::default()),
         notif_rows: Rc::new(VecModel::default()),
         notes_buttons: Rc::new(VecModel::default()),
+        notes_lines: Rc::new(VecModel::default()),
         toasts: Rc::new(VecModel::default()),
     };
     ui.set_continue_row(models.cont.clone().into());
@@ -1431,6 +1492,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_picker_items(models.picker.clone().into());
     ui.set_notif_rows(models.notif_rows.clone().into());
     ui.set_notes_buttons(models.notes_buttons.clone().into());
+    ui.set_notes_lines(models.notes_lines.clone().into());
     ui.set_toasts(models.toasts.clone().into());
     ui.set_set_sections(ModelRc::new(VecModel::from(settings::SECTIONS.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>())));
 
@@ -1526,6 +1588,10 @@ fn main() -> Result<(), slint::PlatformError> {
     app.apply_display();
     app.apply_window_size();
     app.updates_startup();
+    #[cfg(debug_assertions)]
+    if let Ok(m) = std::env::var("AETHERPLAY_SIM_UPDATE") {
+        app.sim_update(&m);
+    }
     APP.with(|a| *a.borrow_mut() = Some(app));
     #[cfg(debug_assertions)]
     if std::env::var("AETHERPLAY_SIM_NOTIFS").is_ok() {

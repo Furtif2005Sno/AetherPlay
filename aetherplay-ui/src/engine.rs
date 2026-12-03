@@ -19,6 +19,21 @@ fn port() -> u16 {
 }
 
 static TX: OnceLock<mpsc::UnboundedSender<String>> = OnceLock::new();
+/// An update is being installed: this window closes, the engine going away
+/// is expected (no reconnection, no new engine started).
+static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn leaving() {
+    LEAVING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn stay() {
+    LEAVING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn is_leaving() -> bool {
+    LEAVING.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 type Reply = tokio::sync::oneshot::Sender<Result<Value, String>>;
 static PENDING: std::sync::Mutex<Option<std::collections::HashMap<u64, Reply>>> = std::sync::Mutex::new(None);
@@ -32,7 +47,7 @@ pub async fn call(name: &str, args: Value) -> Result<Value, String> {
     PENDING.lock().expect("pending").get_or_insert_default().insert(id, tx);
     send(json!({ "cmd": "call", "id": id, "name": name, "args": args }));
     // Installs and file pickers can take minutes.
-    let wait = if matches!(name, "install_emulator" | "install_vigem" | "pick_path" | "import_save" | "update_install" | "update_check") { 1800 } else { 30 };
+    let wait = if matches!(name, "install_emulator" | "install_vigem" | "pick_path" | "import_save" | "update_install" | "update_download" | "update_check") { 1800 } else { 30 };
     match tokio::time::timeout(std::time::Duration::from_secs(wait), rx).await {
         Ok(Ok(r)) => r,
         _ => {
@@ -165,6 +180,14 @@ pub async fn run(on_event: impl Fn(Value) + Send + 'static, on_status: impl Fn(R
             for (_, tx) in p.drain() {
                 let _ = tx.send(Err("moteur arrêté".into()));
             }
+        }
+        if is_leaving() {
+            // Updating: this window is about to close.
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            if is_leaving() {
+                std::process::exit(0);
+            }
+            continue;
         }
         on_status(Err("moteur arrêté, reconnexion…".into()));
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;

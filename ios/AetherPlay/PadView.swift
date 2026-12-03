@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Controller screen: the console silhouette (or the cover), the controls,
+// Controller screen: a halo of the console colour (or the cover), the controls,
 // and every finger turned into a controller state. Port of PadScreen.kt.
 
 enum Backdrop: String { case controller, cover }
@@ -218,18 +218,114 @@ struct TouchLayer: UIViewRepresentable {
     }
 }
 
-// MARK: - Drawing
+// MARK: - Drawing (v1 look, same as PadScreen.kt)
 
-private func lerpWhite(_ argb: UInt32) -> Color {
-    func ch(_ s: UInt32) -> Double { let v = Double((argb >> s) & 0xFF) / 255; return v + (1 - v) * 0.35 }
-    return Color(.sRGB, red: ch(16), green: ch(8), blue: ch(0), opacity: 1)
+private let padBg = Color(argb: 0xFF07070F)
+private let brand = LinearGradient(colors: [Color(argb: 0xFF8833EF), Color(argb: 0xFFF97202)], startPoint: .leading, endPoint: .trailing)
+
+private struct RGB {
+    var r: Double, g: Double, b: Double
+    init(_ argb: UInt32) {
+        r = Double((argb >> 16) & 0xFF) / 255
+        g = Double((argb >> 8) & 0xFF) / 255
+        b = Double(argb & 0xFF) / 255
+    }
+    init(r: Double, g: Double, b: Double) { self.r = r; self.g = g; self.b = b }
+    var color: Color { Color(.sRGB, red: r, green: g, blue: b, opacity: 1) }
+    var luma: Double { r * 0.299 + g * 0.587 + b * 0.114 }
+    func lift(_ t: Double) -> RGB { RGB(r: r + (1 - r) * t, g: g + (1 - g) * t, b: b + (1 - b) * t) }
+}
+
+/// A button colour as glass: `base` at `alpha`, its rim, its label.
+private struct Glass { var base: Color; var alpha: Double; var edge: Color; var text: Color }
+
+private func glass(_ fill: UInt32, _ text: UInt32) -> Glass {
+    let c = RGB(fill), t = RGB(text)
+    let dark = c.luma < 0.22
+    // Neutral (Nintendo) buttons, or coloured symbols on dark (PlayStation).
+    if dark && text == 0xFFFFFFFF { return Glass(base: .white, alpha: 0.07, edge: .white.opacity(0.16), text: .white) }
+    if dark { return Glass(base: .white, alpha: 0.06, edge: t.color.opacity(0.35), text: t.lift(0.15).color) }
+    return Glass(base: c.color, alpha: 0.2, edge: c.color.opacity(0.6), text: c.lift(0.4).color)
 }
 
 private func label(_ ctx: inout GraphicsContext, _ text: String, _ at: CGPoint, _ size: CGFloat, _ color: Color) {
-    ctx.draw(Text(text).font(.system(size: max(6, size), weight: .bold)).foregroundColor(color), at: at)
+    let size = max(6, size)
+    ctx.draw(Text(text).font(.system(size: size, weight: .bold)).tracking(text.count > 2 ? size * 0.06 : 0).foregroundColor(color), at: at)
 }
 
 private func circle(_ c: CGPoint, _ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)) }
+
+private func triangle(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> Path {
+    var p = Path()
+    p.move(to: a)
+    p.addLine(to: b)
+    p.addLine(to: c)
+    p.closeSubpath()
+    return p
+}
+
+private let symbols: Set<String> = ["✕", "○", "□", "△", "▲", "▼", "◀", "▶"]
+
+/// Console symbols drawn as shapes, exactly centred (a font's glyphs are not).
+private func symbol(_ ctx: inout GraphicsContext, _ text: String, _ c: CGPoint, _ size: CGFloat, _ color: Color) {
+    let s = size * 0.5
+    func pt(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint { CGPoint(x: c.x + dx, y: c.y + dy) }
+    var path = Path()
+    var filled = false
+    switch text {
+    case "✕":
+        let d = s * 0.78
+        path.move(to: pt(-d, -d)); path.addLine(to: pt(d, d))
+        path.move(to: pt(d, -d)); path.addLine(to: pt(-d, d))
+    case "○":
+        path = circle(c, s * 0.85)
+    case "□":
+        let d = s * 0.74
+        path = Path(roundedRect: CGRect(x: c.x - d, y: c.y - d, width: d * 2, height: d * 2), cornerRadius: size * 0.05)
+    case "△":
+        path = triangle(pt(0, -s * 0.92), pt(s * 0.95, s * 0.7), pt(-s * 0.95, s * 0.7))
+    case "▲":
+        filled = true; path = triangle(pt(0, -s * 0.7), pt(s * 0.75, s * 0.5), pt(-s * 0.75, s * 0.5))
+    case "▼":
+        filled = true; path = triangle(pt(0, s * 0.7), pt(s * 0.75, -s * 0.5), pt(-s * 0.75, -s * 0.5))
+    case "◀":
+        filled = true; path = triangle(pt(-s * 0.7, 0), pt(s * 0.5, -s * 0.75), pt(s * 0.5, s * 0.75))
+    case "▶":
+        filled = true; path = triangle(pt(s * 0.7, 0), pt(-s * 0.5, -s * 0.75), pt(-s * 0.5, s * 0.75))
+    default:
+        return
+    }
+    if filled {
+        ctx.fill(path, with: .color(color))
+    } else {
+        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: size * 0.11, lineCap: .round, lineJoin: .round))
+    }
+}
+
+private func buttonLabel(_ ctx: inout GraphicsContext, _ text: String, _ c: CGPoint, _ size: CGFloat, _ color: Color) {
+    if symbols.contains(text) { symbol(&ctx, text, c, size, color) } else { label(&ctx, text, c, size, color) }
+}
+
+/// The D-pad as one cross (rounded outer corners), so its outline has no inner seams.
+private func cross(_ c: CGPoint, _ r: CGFloat, _ arm: CGFloat, _ corner: CGFloat) -> Path {
+    let pts: [(CGFloat, CGFloat, Bool)] = [
+        (arm, -r, true), (arm, -arm, false), (r, -arm, true), (r, arm, true), (arm, arm, false), (arm, r, true),
+        (-arm, r, true), (-arm, arm, false), (-r, arm, true), (-r, -arm, true), (-arm, -arm, false), (-arm, -r, true),
+    ]
+    var p = Path()
+    p.move(to: CGPoint(x: c.x, y: c.y - r))
+    for (i, v) in pts.enumerated() {
+        let at = CGPoint(x: c.x + v.0, y: c.y + v.1)
+        let next = pts[(i + 1) % pts.count]
+        if v.2 {
+            p.addArc(tangent1End: at, tangent2End: CGPoint(x: c.x + next.0, y: c.y + next.1), radius: corner)
+        } else {
+            p.addLine(to: at)
+        }
+    }
+    p.closeSubpath()
+    return p
+}
 
 func drawControls(_ ctx: inout GraphicsContext, _ size: CGSize, _ layout: PadLayout, _ t: PadTouches, _ global: ButtonStyle,
                   _ styles: [Int: ButtonStyle] = [:]) {
@@ -241,56 +337,50 @@ func drawControls(_ ctx: inout GraphicsContext, _ size: CGSize, _ layout: PadLay
         case let .button(id, text, _, _, r0, fill, textColor, pill, axis, _):
             let r = r0 * size.height
             let down = axis >= 0 ? t.axisDown.contains(i) : (id >= 0 && t.pressed & (1 << UInt32(id)) != 0)
-            let base: Color
-            let baseDown: Color
+            let g: Glass
             switch style {
-            case .original: base = Color(argb: fill); baseDown = lerpWhite(fill)
-            case .contrast: base = contrastFill; baseDown = accent
-            case .outline: base = Color.black.opacity(0.25); baseDown = Color.white.opacity(0.45)
+            case .original:
+                g = pill ? Glass(base: .white, alpha: 0.06, edge: .white.opacity(0.16), text: .white.opacity(0.88)) : glass(fill, textColor)
+            case .contrast: g = Glass(base: contrastFill, alpha: 1, edge: contrastFill, text: contrastText)
+            case .outline: g = Glass(base: .black, alpha: 0.25, edge: .white, text: .white)
             }
-            let fg: Color = style == .original ? Color(argb: textColor) : (style == .contrast && !down ? contrastText : .white)
-            let shape: Path
+            let fillColor: Color
+            if !down { fillColor = g.base.opacity(g.alpha) } else if style == .contrast { fillColor = accent } else { fillColor = g.base.opacity(min(1, g.alpha + 0.3)) }
+            let fg: Color = down && style == .contrast ? Color.white : g.text
+            let edge = down ? accent : g.edge
+            let edgeW: CGFloat = style == .outline ? 2 : 1.5
             if pill {
-                let rect = CGRect(x: pc.x - r * 2.2, y: pc.y - r * 1.1, width: r * 4.4, height: r * 2.2)
-                shape = Path(roundedRect: rect, cornerRadius: r * 1.1)
+                let shape = Path(roundedRect: CGRect(x: pc.x - r * 2.2, y: pc.y - r * 1.1, width: r * 4.4, height: r * 2.2), cornerRadius: r * 1.1)
+                ctx.fill(shape, with: .color(fillColor))
+                ctx.stroke(shape, with: .color(edge), lineWidth: down ? 2.5 : edgeW)
+                label(&ctx, text, pc, r * 0.62, fg)
             } else {
-                ctx.fill(circle(CGPoint(x: pc.x, y: pc.y + r * 0.08), r), with: .color(.black.opacity(0.35)))
-                shape = circle(pc, r)
+                // Shadow, then the glass, then its rim.
+                ctx.fill(circle(CGPoint(x: pc.x, y: pc.y + r * 0.12), r * 1.04), with: .color(.black.opacity(0.35)))
+                ctx.fill(circle(pc, r), with: .color(padBg))
+                ctx.fill(circle(pc, r), with: .color(fillColor))
+                ctx.stroke(circle(pc, r), with: .color(edge), lineWidth: down ? 3 : edgeW)
+                buttonLabel(&ctx, text, pc, r * 0.78, fg)
             }
-            ctx.fill(shape, with: .color(down ? baseDown : base))
-            if style == .outline { ctx.stroke(shape, with: .color(.white), lineWidth: 2.5) }
-            if down { ctx.stroke(shape, with: .color(accent), lineWidth: 2.5) }
-            label(&ctx, text, pc, r * (pill ? 0.8 : 0.9), fg)
 
         case let .dpad(_, _, r0):
             let r = r0 * size.height
-            let arm = r * 0.36
-            let corner = arm * 0.4
-            let base: Color = style == .original ? Color(argb: 0xFF16161B) : (style == .contrast ? contrastFill : Color.black.opacity(0.25))
-            ctx.fill(circle(pc, r * 1.12), with: .color(.black.opacity(0.18)))
-            ctx.stroke(circle(pc, r * 1.12), with: .color(.white.opacity(0.08)), lineWidth: 1)
-            let vertical = Path(roundedRect: CGRect(x: pc.x - arm, y: pc.y - r, width: arm * 2, height: r * 2), cornerRadius: corner)
-            let horizontal = Path(roundedRect: CGRect(x: pc.x - r, y: pc.y - arm, width: r * 2, height: arm * 2), cornerRadius: corner)
-            ctx.fill(vertical, with: .color(base))
-            ctx.fill(horizontal, with: .color(base))
-            // Always outlined, so the cross reads on dark backgrounds too.
+            let arm = r * 0.34
+            let corner = arm * 0.5
+            let base: Color
+            switch style {
+            case .original: base = .white.opacity(0.065)
+            case .contrast: base = contrastFill
+            case .outline: base = .black.opacity(0.25)
+            }
+            let shape = cross(pc, r, arm, corner)
+            ctx.fill(shape, with: .color(padBg))
+            ctx.fill(shape, with: .color(base))
             if style != .contrast {
-                let edge: Color = style == .original ? .white.opacity(0.35) : .white
-                ctx.stroke(vertical, with: .color(edge), lineWidth: style == .outline ? 2 : 1.3)
-                ctx.stroke(horizontal, with: .color(edge), lineWidth: style == .outline ? 2 : 1.3)
+                ctx.stroke(shape, with: .color(style == .outline ? Color.white : Color.white.opacity(0.18)), lineWidth: style == .outline ? 2 : 1.3)
             }
-            let arrow: Color = style == .contrast ? contrastText : .white.opacity(0.7)
-            let a = arm * 0.45, tip = r * 0.82
-            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] as [(CGFloat, CGFloat)] {
-                var p = Path()
-                p.move(to: CGPoint(x: pc.x + dx * tip, y: pc.y + dy * tip))
-                let back = CGPoint(x: pc.x + dx * (tip - a), y: pc.y + dy * (tip - a))
-                p.addLine(to: CGPoint(x: back.x + dy * a * 0.8, y: back.y + dx * a * 0.8))
-                p.addLine(to: CGPoint(x: back.x - dy * a * 0.8, y: back.y - dx * a * 0.8))
-                p.closeSubpath()
-                ctx.fill(p, with: .color(arrow))
-            }
-            let hl = accent.opacity(0.85)
+            ctx.fill(circle(pc, arm * 0.42), with: .color(.white.opacity(0.05)))
+            let hl = accent.opacity(0.55)
             let parts: [(Int, CGRect)] = [
                 (Btn.up, CGRect(x: pc.x - arm, y: pc.y - r, width: arm * 2, height: r - arm)),
                 (Btn.down, CGRect(x: pc.x - arm, y: pc.y + arm, width: arm * 2, height: r - arm)),
@@ -300,86 +390,66 @@ func drawControls(_ ctx: inout GraphicsContext, _ size: CGSize, _ layout: PadLay
             for (bit, rect) in parts where t.pressed & (1 << UInt32(bit)) != 0 {
                 ctx.fill(Path(roundedRect: rect, cornerRadius: corner), with: .color(hl))
             }
+            // Arrows: which way each arm goes.
+            let arrow: Color = style == .contrast ? contrastText : Color.white.opacity(0.72)
+            let a = arm * 0.42, tip = r * 0.78
+            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] as [(CGFloat, CGFloat)] {
+                let p = CGPoint(x: pc.x + dx * tip, y: pc.y + dy * tip)
+                let back = CGPoint(x: pc.x + dx * (tip - a * 1.4), y: pc.y + dy * (tip - a * 1.4))
+                ctx.fill(triangle(p, CGPoint(x: back.x + dy * a, y: back.y + dx * a), CGPoint(x: back.x - dy * a, y: back.y - dx * a)),
+                         with: .color(arrow))
+            }
 
         case let .stick(axis, _, _, r0, tint):
             let r = r0 * size.height
             let value = t.sticks[axis] ?? .zero
-            ctx.fill(circle(pc, r), with: .color(.black.opacity(0.3)))
-            ctx.stroke(circle(pc, r), with: .color(.white.opacity(style == .original ? 0.12 : 0.8)), lineWidth: style == .original ? 1.5 : 2)
-            let knob = CGPoint(x: pc.x + value.x * r * 0.6, y: pc.y + value.y * r * 0.6)
-            let activeKnob = value != .zero
+            let original = style == .original
+            ctx.fill(circle(pc, r), with: .color(.white.opacity(0.04)))
+            ctx.stroke(circle(pc, r), with: .color(Color.white.opacity(original ? 0.14 : 0.8)), lineWidth: original ? 1.2 : 2)
+            ctx.stroke(circle(pc, r * 0.82), with: .color(.white.opacity(0.025)), lineWidth: r * 0.12)
+            let knob = CGPoint(x: pc.x + value.x * r * 0.5, y: pc.y + value.y * r * 0.5)
+            let active = value != .zero
+            let kr = r * 0.52
             let fill: Color
             switch style {
-            case .original: fill = activeKnob ? lerpWhite(tint) : Color(argb: tint)
+            case .original: fill = tint == 0xFF3A3A46 ? Color(argb: 0xFF1A1A2B) : Color(argb: tint)
             case .contrast: fill = contrastFill
-            case .outline: fill = Color.black.opacity(0.25)
+            case .outline: fill = .black.opacity(0.25)
             }
-            ctx.fill(circle(knob, r * 0.48), with: .color(fill))
-            if style == .outline { ctx.stroke(circle(knob, r * 0.48), with: .color(.white), lineWidth: 2) }
-            if activeKnob { ctx.stroke(circle(knob, r * 0.48), with: .color(accent), lineWidth: 2) }
+            ctx.fill(circle(CGPoint(x: knob.x, y: knob.y + kr * 0.15), kr * 1.05), with: .color(.black.opacity(0.45)))
+            ctx.fill(circle(knob, kr), with: .color(fill))
+            ctx.stroke(circle(knob, kr), with: .color(active ? accent : Color.white.opacity(0.22)), lineWidth: active ? 3 : 1.5)
+            ctx.fill(circle(knob, 5), with: .color(accent))
         }
-    }
-}
-
-/// Stylised controller body behind the buttons (Bodies.kt).
-func drawBody(_ ctx: inout GraphicsContext, _ size: CGSize, _ body: Body) {
-    let w = size.width, h = size.height
-    func rect(_ l: CGFloat, _ t: CGFloat, _ r: CGFloat, _ b: CGFloat, _ radius: CGFloat) -> Path {
-        Path(roundedRect: CGRect(x: l * w, y: t * h, width: (r - l) * w, height: (b - t) * h), cornerRadius: radius * h)
-    }
-    func disc(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> Path { circle(CGPoint(x: x * w, y: y * h), r * h) }
-    func union(_ parts: [Path]) -> Path {
-        var p = Path()
-        for part in parts { p.addPath(part) }
-        return p
-    }
-    let main = Color(argb: body.main), second = Color(argb: body.second), accent = Color(argb: body.accent)
-    func shape(_ p: Path, _ color: Color, rim: Bool = true) {
-        ctx.fill(p.offsetBy(dx: 0, dy: 0.015 * h), with: .color(.black.opacity(0.35)))
-        ctx.fill(p, with: .color(color))
-        if rim { ctx.stroke(p, with: .color(.white.opacity(0.1)), lineWidth: 1.5) }
-    }
-
-    switch body.shape {
-    case .none: break
-    case .dogbone:
-        shape(union([disc(0.2, 0.6, 0.38), disc(0.8, 0.6, 0.38), rect(0.2, 0.3, 0.8, 0.94, 0.2)]), main, rim: false)
-        ctx.fill(rect(0.36, 0.4, 0.64, 0.8, 0.12), with: .color(second))
-        ctx.fill(disc(0.84, 0.56, 0.3), with: .color(accent))
-        ctx.fill(disc(0.17, 0.58, 0.24), with: .color(second.opacity(0.6)))
-    case .brick:
-        shape(rect(0.03, 0.2, 0.97, 0.98, 0.08), main)
-        ctx.fill(rect(0.06, 0.3, 0.94, 0.93, 0.05), with: .color(second))
-        for i in 0..<3 {
-            ctx.fill(Path(CGRect(x: 0.42 * w, y: (0.42 + CGFloat(i) * 0.08) * h, width: 0.16 * w, height: 0.025 * h)), with: .color(accent))
-        }
-    case .trident:
-        shape(union([rect(0.03, 0.18, 0.97, 0.6, 0.2), rect(0.03, 0.4, 0.16, 0.98, 0.07),
-                     rect(0.18, 0.4, 0.33, 0.98, 0.07), rect(0.64, 0.4, 0.97, 0.98, 0.12)]), main, rim: false)
-        ctx.fill(rect(0.4, 0.26, 0.6, 0.5, 0.1), with: .color(second))
-    case .handles:
-        shape(union([rect(0.05, 0.18, 0.95, 0.66, 0.24), disc(0.19, 0.7, 0.29), disc(0.81, 0.7, 0.29),
-                     rect(0.28, 0.45, 0.72, 0.92, 0.18)]), main, rim: false)
-        ctx.fill(rect(0.4, 0.26, 0.6, 0.56, 0.1), with: .color(second))
-    case .joycons:
-        ctx.fill(rect(0.38, 0.22, 0.62, 0.94, 0.04), with: .color(Color(argb: 0xFF15161A)))
-        ctx.fill(rect(0.4, 0.27, 0.6, 0.89, 0.02), with: .color(Color(argb: 0xFF26282E)))
-        shape(rect(0.02, 0.17, 0.4, 0.98, 0.3), main)
-        shape(rect(0.6, 0.17, 0.98, 0.98, 0.3), second)
-        ctx.fill(Path(CGRect(x: 0.385 * w, y: 0.25 * h, width: 0.012 * w, height: 0.66 * h)), with: .color(accent))
-        ctx.fill(Path(CGRect(x: 0.603 * w, y: 0.25 * h, width: 0.012 * w, height: 0.66 * h)), with: .color(accent))
-    case .handheld:
-        shape(rect(0.02, 0.17, 0.98, 0.98, 0.3), main)
-        ctx.fill(rect(0.37, 0.24, 0.63, 0.8, 0.06), with: .color(Color(argb: 0xFF15161A)))
-        ctx.fill(rect(0.39, 0.29, 0.61, 0.75, 0.03), with: .color(second))
-    case .panel:
-        shape(rect(0.02, 0.2, 0.98, 0.98, 0.04), main)
-        ctx.fill(Path(CGRect(x: 0.02 * w, y: 0.24 * h, width: 0.96 * w, height: 0.03 * h)), with: .color(accent))
-        ctx.fill(rect(0.04, 0.32, 0.96, 0.94, 0.03), with: .color(second))
     }
 }
 
 // MARK: - Screen
+
+/// Square glass button of the top bar (40 pt target).
+private struct ToolButton: View {
+    var icon: String
+    var label: String
+    var tint: Color = .white
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundColor(tint)
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// Room the notch and the home indicator take (landscape).
+private func safeInsets() -> UIEdgeInsets {
+    UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets ?? .zero
+}
 
 struct PadScreen: View {
     @ObservedObject var model: AppModel
@@ -392,13 +462,20 @@ struct PadScreen: View {
     @State private var dragStart: Tweak?
 
     private var base: PadLayout { layoutFor(model.link.game?.platform, screen: model.link.screen != nil) }
-    private var layout: PadLayout { base.tweaked(tweaks) }
 
     var body: some View {
         GeometryReader { geo in
+            // Thumb-anchored placement for this screen (Arrange.swift), inside the safe area.
+            let insets = safeInsets()
+            let safe = CGRect(x: insets.left, y: 0, width: geo.size.width - insets.left - insets.right,
+                              height: geo.size.height - insets.bottom)
+            let fit = arrange(base, safe.width, safe.height)
+            let arranged = placed(fit, in: safe, of: geo.size)
+            let layout = arranged.tweaked(tweaks)
             ZStack {
-                Color(argb: layout.background).ignoresSafeArea()
-                backdropView(geo.size)
+                padBg.ignoresSafeArea()
+                backdropView(geo.size, layout)
+                if !editing && layout.screen == nil && safe.height >= 560 { bigTitle(layout, safe.height) }
                 Canvas { ctx, size in
                     if let area = layout.screen, let img = model.link.screen {
                         let r = screenRect(area, img, size)
@@ -416,13 +493,15 @@ struct PadScreen: View {
                     }
                 }
                 if editing {
-                    editLayer(geo.size)
+                    editLayer(geo.size, layout)
                 } else {
                     TouchLayer(layout: layout, screenImage: model.link.screen, touches: touches,
                                onState: { model.link.sendPad($0) },
                                onTouch: { x, y, down in model.link.sendTouch(x: x, y: y, down: down) })
                 }
-                topBar
+                topBar(layout, left: insets.left + fit.insetLeft, right: insets.right + fit.insetRight,
+                       room: safe.width - fit.insetLeft - fit.insetRight)
+                bottomBar(layout, inset: insets.bottom)
             }
         }
         .ignoresSafeArea()
@@ -434,98 +513,161 @@ struct PadScreen: View {
         }
     }
 
-    @ViewBuilder private func backdropView(_ size: CGSize) -> some View {
+    @ViewBuilder private func backdropView(_ size: CGSize, _ layout: PadLayout) -> some View {
         if backdrop == .cover, let cover = model.link.game?.cover {
             Image(uiImage: cover).resizable().scaledToFill().frame(width: size.width, height: size.height).clipped()
-                .overlay(Color.black.opacity(0.55))
+                .opacity(0.3)
         } else {
-            Canvas { ctx, size in drawBody(&ctx, size, layout.body) }
+            // A soft halo of the console's colour from the top.
+            Canvas { ctx, size in
+                let r = max(size.width, size.height) * 0.75
+                let c = CGPoint(x: size.width / 2, y: -r * 0.35)
+                ctx.fill(circle(c, r), with: .radialGradient(Gradient(colors: [Color(argb: layout.accent).opacity(0.16), .clear]),
+                                                             center: c, startRadius: 0, endRadius: r))
+            }
         }
     }
 
-    /// "J1 · Mario", "Désactivée · Mario", or "—".
-    private var chip: String {
-        let who = model.link.padOff ? "Désactivée" : (model.link.player > 0 ? "J\(model.link.player)" : nil)
-        let parts = [who, model.link.padName.isEmpty ? nil : model.link.padName].compactMap { $0 }
-        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+    /// iPads: the game's name in the free middle.
+    private func bigTitle(_ layout: PadLayout, _ height: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            if model.link.game != nil {
+                Text(layout.title.uppercased()).font(.system(size: 12, weight: .bold)).tracking(1.7).foregroundColor(.white.opacity(0.62))
+            }
+            Text(model.link.game?.name ?? layout.title).font(.system(size: 30, weight: .heavy)).foregroundColor(.white)
+                .lineLimit(2).multilineTextAlignment(.center)
+            Capsule().fill(brand).frame(width: 48, height: 3).padding(.top, 2)
+        }
+        .padding(.bottom, height * 0.22)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
     }
 
-    private var topBar: some View {
+    /// "J1 · Mario", "Désactivée · Mario", or nothing.
+    private var chip: String? {
+        let who = model.link.padOff ? "Désactivée" : (model.link.player > 0 ? "J\(model.link.player)" : nil)
+        let parts = [who, model.link.padName.isEmpty ? nil : model.link.padName].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Between the shoulders; on a narrow screen the title goes first.
+    private func topBar(_ layout: PadLayout, left: CGFloat, right: CGFloat, room: CGFloat) -> some View {
         VStack {
-            HStack(spacing: 10) {
-                Text(chip)
-                    .font(.system(size: 13, weight: .heavy)).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(model.link.padOff ? Color(argb: 0xFF4A4658) : Color(argb: layout.accent)))
-                Text(model.link.game?.name ?? layout.title)
-                    .font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if model.link.padOff {
-                    Text("Manette désactivée dans AetherPlay (Réglages > Manettes)").font(.system(size: 11)).foregroundColor(.orange)
-                } else if !model.link.wifiInput {
-                    Text("Wi-Fi : menus seulement").font(.system(size: 11)).foregroundColor(.orange)
+            HStack(spacing: 6) {
+                if let chip {
+                    Text(chip)
+                        .font(.system(size: 13, weight: .heavy)).lineLimit(1).foregroundColor(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(Group {
+                            if model.link.padOff { Capsule().fill(Color(argb: 0xFF4A4658)) } else { Capsule().fill(brand) }
+                        })
+                        .padding(.trailing, 6)
                 }
-                Spacer()
-                if editing, let i = selected, i < layout.controls.count {
-                    // This control only: its own style, then its own colour.
-                    let t = tweaks[i] ?? Tweak()
-                    Button("Style : \(t.style?.label ?? "comme les autres")") {
-                        let order: [ButtonStyle?] = [nil] + ButtonStyle.allCases
-                        var n = t
-                        n.style = order[((order.firstIndex(of: t.style) ?? 0) + 1) % order.count]
-                        tweaks[i] = n
-                        TweakStore.save(base, tweaks)
-                    }
-                    if !layout.controls[i].isDpad {
-                        Button {
-                            var n = t
-                            let next = buttonColors[((buttonColors.firstIndex(of: t.color) ?? 0) + 1) % buttonColors.count]
-                            n.color = next
-                            // A colour shows with the Origine style.
-                            if next != nil { n.style = .original }
-                            tweaks[i] = n
-                            TweakStore.save(base, tweaks)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("Couleur")
-                                Circle().fill(t.color.map { Color(argb: $0) } ?? .clear)
-                                    .overlay(Circle().stroke(.white, lineWidth: 1.5)).frame(width: 14, height: 14)
-                            }
-                        }
-                    }
+                if room >= 520 {
+                    Text(model.link.game?.name ?? layout.title)
+                        .font(.system(size: 14, weight: .semibold)).lineLimit(1).foregroundColor(.white.opacity(0.86))
                 }
-                if editing {
-                    if selected == nil {
-                        Picker("Style", selection: $style) {
-                            ForEach(ButtonStyle.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.pickerStyle(.menu)
-                    }
-                    Button("Réinitialiser") {
-                        tweaks = [:]
-                        TweakStore.save(base, tweaks)
-                    }
-                    Button("OK") {
-                        editing = false
-                        selected = nil
-                    }.font(.system(size: 14, weight: .bold))
-                } else {
-                    Button { backdrop = backdrop == .controller ? .cover : .controller } label: {
-                        Image(systemName: backdrop == .controller ? "photo" : "gamecontroller")
-                    }
-                    Button { editing = true } label: { Image(systemName: "slider.horizontal.3") }
-                    if model.link.game != nil {
-                        Button { model.link.quitGame() } label: { Image(systemName: "xmark.circle") }
-                    }
-                    Button { model.link.disconnect() } label: { Image(systemName: "wifi.slash") }
+                Spacer(minLength: 0)
+                if model.link.game != nil {
+                    ToolButton(icon: "xmark", label: "Quitter le jeu", tint: Color(argb: 0xFFFF6B6B)) { model.link.quitGame() }
                 }
+                ToolButton(icon: backdrop == .controller ? "photo" : "gamecontroller",
+                           label: backdrop == .controller ? "Fond : jaquette" : "Fond : manette") {
+                    backdrop = backdrop == .controller ? .cover : .controller
+                }
+                ToolButton(icon: "slider.horizontal.3", label: "Personnaliser", tint: editing ? Color(argb: layout.accent) : Color.white) {
+                    editing.toggle()
+                    selected = nil
+                }
+                ToolButton(icon: "wifi.slash", label: "Se déconnecter") { model.link.disconnect() }
             }
-            .foregroundColor(.white)
-            .padding(.horizontal, 54)
-            .padding(.top, 8)
+            .frame(height: 40)
+            .padding(.leading, left)
+            .padding(.trailing, right)
+            .padding(.top, 12)
             Spacer()
         }
     }
 
+    private func banner(_ text: String, _ color: UInt32) -> some View {
+        Text(text).font(.system(size: 13)).foregroundColor(.white).multilineTextAlignment(.center)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(argb: color)))
+            .padding(.horizontal, 80)
+    }
+
+    /// Warnings, or the Personnaliser tools.
+    private func bottomBar(_ layout: PadLayout, inset: CGFloat) -> some View {
+        VStack {
+            Spacer()
+            if editing {
+                editTools(layout)
+            } else if model.link.padOff {
+                banner("Manette désactivée dans AetherPlay (Réglages > Manettes) : les jeux ne la reçoivent pas.", 0xCC3A3648)
+            } else if model.link.game != nil && !model.link.wifiInput {
+                banner("Les jeux ne reçoivent pas cette manette en Wi-Fi : sur Windows, installe le pilote dans AetherPlay "
+                       + "(Réglages > AetherPlay > Manette Android).", 0xCCB3261E)
+            }
+        }
+        .padding(.bottom, max(6, inset))
+    }
+
+    private func editTools(_ layout: PadLayout) -> some View {
+        HStack(spacing: 14) {
+            if let i = selected, i < layout.controls.count {
+                // This control only: its own style, then its own colour.
+                let t = tweaks[i] ?? Tweak()
+                Button("Style : \(t.style?.label ?? "comme les autres")") {
+                    let order: [ButtonStyle?] = [nil] + ButtonStyle.allCases
+                    var n = t
+                    n.style = order[((order.firstIndex(of: t.style) ?? 0) + 1) % order.count]
+                    tweaks[i] = n
+                    TweakStore.save(base, tweaks)
+                }
+                if !layout.controls[i].isDpad {
+                    Button {
+                        var n = t
+                        let next = buttonColors[((buttonColors.firstIndex(of: t.color) ?? 0) + 1) % buttonColors.count]
+                        n.color = next
+                        // A colour shows with the Origine style.
+                        if next != nil { n.style = .original }
+                        tweaks[i] = n
+                        TweakStore.save(base, tweaks)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("Couleur")
+                            Circle().fill(t.color.map { Color(argb: $0) } ?? .clear)
+                                .overlay(Circle().stroke(.white, lineWidth: 1.5)).frame(width: 14, height: 14)
+                        }
+                    }
+                }
+            } else {
+                Text("Glisse une commande pour la déplacer, pince pour la redimensionner")
+                Picker("Style", selection: $style) {
+                    ForEach(ButtonStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                }.pickerStyle(.menu)
+            }
+            Button("Réinitialiser") {
+                tweaks = [:]
+                selected = nil
+                TweakStore.save(base, tweaks)
+            }
+            Button("Terminé") {
+                editing = false
+                selected = nil
+            }
+            .font(.system(size: 14, weight: .bold))
+            .foregroundColor(Color(argb: layout.accent))
+        }
+        .font(.system(size: 13))
+        .foregroundColor(.white)
+        .tint(.white)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(Capsule().fill(Color.black.opacity(0.6)))
+    }
+
     /// Personnaliser: drag a control to move it, pinch to resize it.
-    private func editLayer(_ size: CGSize) -> some View {
+    private func editLayer(_ size: CGSize, _ layout: PadLayout) -> some View {
         Color.white.opacity(0.001)
             .gesture(
                 DragGesture(minimumDistance: 0)

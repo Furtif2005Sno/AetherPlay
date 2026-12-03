@@ -6,12 +6,12 @@ import { RetroBar } from "retro.slint";
 import { DlItem, DlTrack } from "downloads.slint";
 import { Tile, KbKey, Hint, Background, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
 import { SRow, SettingsView, Picker } from "settings.slint";
-import { NotesDialog } from "notes.slint";
+import { NotesDialog, NoteLine } from "notes.slint";
 import { NotifRow, NotifMenu } from "notifs.slint";
 import { LoginView, SetupEmu } from "login.slint";
 import { GamePage, GameView, LaunchView, GChip, GGroup, GKV, GFile } from "game.slint";
 
-export { Theme, SRow, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem }
+export { Theme, SRow, NoteLine, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem }
 
 
 component SectionTitle inherits Text {
@@ -235,7 +235,9 @@ export component AppWindow inherits Window {
     in property <bool> notes-open;
     in property <string> notes-title;
     in property <string> notes-intro;
-    in property <string> notes-body;
+    in property <string> notes-chip;
+    in property <[NoteLine]> notes-lines;
+    in property <string> notes-status;
     in property <[string]> notes-buttons;
     in property <int> notes-focus;
     in property <float> notes-progress: -1;
@@ -519,11 +521,13 @@ export component AppWindow inherits Window {
     Rectangle {
         y: 0;
         height: 80px;
-        // "Frosted" fade: opaque under the bar, melting into the content.
+        // "Frosted" fade: opaque under the bar, gone right under its buttons
+        // (they end at 62px) so it never reaches the first section title
+        // (88px).
         Rectangle {
             y: 0;
-            height: 112px;
-            background: @linear-gradient(180deg, #07070ff0 0%, #07070fd9 55%, #07070f99 75%, #07070f00 100%);
+            height: 84px;
+            background: @linear-gradient(180deg, #07070ff0 0%, #07070fd9 70%, #07070f80 86%, #07070f00 100%);
         }
         // Responsive: logo left, tabs centred, status right; extras hide as
         // the window narrows so nothing is ever cut off.
@@ -795,7 +799,9 @@ export component AppWindow inherits Window {
         height: root.height;
         title: root.notes-title;
         intro: root.notes-intro;
-        body: root.notes-body;
+        chip: root.notes-chip;
+        lines: root.notes-lines;
+        status: root.notes-status;
         buttons: root.notes-buttons;
         fidx: root.notes-focus;
         progress: root.notes-progress;

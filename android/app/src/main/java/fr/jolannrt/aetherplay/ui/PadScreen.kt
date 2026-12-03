@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalDensity
+import fr.jolannrt.aetherplay.pad.arrange
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
@@ -44,6 +50,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -103,17 +110,36 @@ fun PadScreen(
     onButtonStyle: (ButtonStyle) -> Unit = {},
     /** A problem to show over the controller (e.g. the server link needs a new code). */
     notice: String? = null,
+    /** Window columns (px) a folding device's hinge covers, nothing goes there. */
+    hinge: ClosedFloatingPointRange<Float>? = null,
 ) {
     val accent = Color(layout.accent)
     var editing by remember { mutableStateOf(false) }
     var selected by remember(layout) { mutableStateOf<Int?>(null) }
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(Color(layout.background)),
+            .background(PAD_BG),
     ) {
+        // Thumb-anchored placement for this screen (pad/Arrange.kt).
+        val density = LocalDensity.current.density
+        val wDp = constraints.maxWidth / density
+        val hDp = constraints.maxHeight / density
+        val hingeDp = hinge?.let { (it.start / density)..(it.endInclusive / density) }
+        val fit = remember(layout, wDp, hDp, hingeDp) { arrange(layout, wDp, hDp, hingeDp) }
+        val placed = fit.layout
         when (backdrop) {
-            Backdrop.CONTROLLER -> Canvas(Modifier.fillMaxSize()) { drawBody(layout.body) }
+            Backdrop.CONTROLLER -> Canvas(Modifier.fillMaxSize()) {
+                // A soft halo of the console's colour from the top.
+                val r = max(size.width, size.height) * 0.75f
+                drawCircle(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf(accent.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width / 2f, -r * 0.35f), radius = r,
+                    ),
+                    r, Offset(size.width / 2f, -r * 0.35f),
+                )
+            }
             Backdrop.COVER -> game?.cover?.let {
                 Image(
                     it.asImageBitmap(), null,
@@ -123,18 +149,38 @@ fun PadScreen(
                 )
             }
         }
-        if (editing) {
-            EditPad(layout, tweaks, selected, { selected = it }, onTweaks, buttonStyle)
-        } else {
-            Pad(layout.tweaked(tweaks), onState, frame, screenSize, onTouch, buttonStyle, tweaks.styles())
+        // Tablets: the game's name in the free middle.
+        if (!editing && placed.screen == null && hinge == null && hDp >= 560f) {
+            Column(
+                Modifier.align(Alignment.Center).padding(bottom = (hDp * 0.22f).dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (game != null) {
+                    Text(platformName(layout), color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = 1.7.sp)
+                }
+                Text(game?.name ?: layout.title, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2, modifier = Modifier.padding(top = 8.dp))
+                Box(Modifier.padding(top = 10.dp).size(48.dp, 3.dp).background(BRAND, RoundedCornerShape(2.dp)))
+            }
         }
+        if (editing) {
+            EditPad(placed, tweaks, selected, { selected = it }, onTweaks, buttonStyle)
+        } else {
+            Pad(placed.tweaked(tweaks), onState, frame, screenSize, onTouch, buttonStyle, tweaks.styles())
+        }
+        // Top bar between the shoulders; on a narrow screen the title and the
+        // link icons go first.
+        val room = wDp - fit.insetLeft - fit.insetRight
+        val compact = room < 330f
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .padding(start = fit.insetLeft.dp, end = fit.insetRight.dp, top = 12.dp)
+                .height(40.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Spacer(Modifier.width(235.dp))
             if (player > 0 || bluetooth || padOff || padName.isNotEmpty()) {
                 // Bluetooth alone: the emulator numbers players by connection order.
                 val who = when {
@@ -145,47 +191,45 @@ fun PadScreen(
                 }
                 Text(
                     listOfNotNull(who, padName.takeIf { it.isNotEmpty() }).joinToString(" · "),
-                    color = if (padOff) Color.White.copy(alpha = 0.8f) else Color.Black,
+                    color = Color.White,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     modifier = Modifier
-                        .padding(end = 8.dp)
-                        .background(if (padOff) Color(0xFF4A4658) else accent, RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                        .padding(end = 6.dp)
+                        .then(
+                            if (padOff) Modifier.background(Color(0xFF4A4658), RoundedCornerShape(50))
+                            else Modifier.background(BRAND, RoundedCornerShape(50)),
+                        )
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
-            Text(
-                game?.name ?: layout.title,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(if (bluetooth) Icons.Filled.Bluetooth else Icons.Filled.BluetoothDisabled, "Bluetooth",
-                tint = if (bluetooth) accent else Color.White.copy(alpha = 0.35f))
-            Icon(if (wifi) Icons.Filled.Wifi else Icons.Filled.WifiOff, "Wi-Fi",
-                tint = if (wifi) accent else Color.White.copy(alpha = 0.35f), modifier = Modifier.padding(start = 6.dp))
+            if (room >= 520f) {
+                Text(
+                    game?.name ?: layout.title,
+                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (!compact) {
+                Icon(if (bluetooth) Icons.Filled.Bluetooth else Icons.Filled.BluetoothDisabled, "Bluetooth",
+                    tint = if (bluetooth) accent else Color.White.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+                Icon(if (wifi) Icons.Filled.Wifi else Icons.Filled.WifiOff, "Wi-Fi",
+                    tint = if (wifi) accent else Color.White.copy(alpha = 0.35f), modifier = Modifier.padding(end = 4.dp).size(18.dp))
+            }
             if (game != null) {
-                IconButton(onClick = onQuitGame) {
-                    Icon(Icons.Filled.Close, "Quitter le jeu", tint = Color(0xFFFF6B6B))
-                }
+                ToolButton(Icons.Filled.Close, "Quitter le jeu", Color(0xFFFF6B6B), onQuitGame)
             }
-            IconButton(onClick = {
-                onBackdrop(if (backdrop == Backdrop.CONTROLLER) Backdrop.COVER else Backdrop.CONTROLLER)
-            }) {
-                Icon(
-                    if (backdrop == Backdrop.CONTROLLER) Icons.Filled.Image else Icons.Filled.SportsEsports,
-                    if (backdrop == Backdrop.CONTROLLER) "Fond : jaquette" else "Fond : manette",
-                    tint = Color.White,
-                )
-            }
-            IconButton(onClick = { editing = !editing; selected = null }) {
-                Icon(Icons.Filled.Tune, "Personnaliser", tint = if (editing) accent else Color.White)
-            }
-            IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Connexion", tint = Color.White) }
-            Spacer(Modifier.width(235.dp))
+            ToolButton(
+                if (backdrop == Backdrop.CONTROLLER) Icons.Filled.Image else Icons.Filled.SportsEsports,
+                if (backdrop == Backdrop.CONTROLLER) "Fond : jaquette" else "Fond : manette",
+                Color.White,
+            ) { onBackdrop(if (backdrop == Backdrop.CONTROLLER) Backdrop.COVER else Backdrop.CONTROLLER) }
+            ToolButton(Icons.Filled.Tune, "Personnaliser", if (editing) accent else Color.White) { editing = !editing; selected = null }
+            ToolButton(Icons.Filled.Settings, "Connexion", Color.White, onSettings)
         }
         if (!editing && notice != null) {
             Text(
@@ -279,6 +323,25 @@ fun PadScreen(
             }
         }
     }
+}
+
+private val PAD_BG = Color(0xFF07070F)
+private val BRAND = androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0xFF8833EF), Color(0xFFF97202)))
+
+/** Console name for the big-screen title (the layout's own title). */
+private fun platformName(layout: PadLayout) = layout.title.uppercase()
+
+/** Square glass button of the top bar (40 dp target). */
+@Composable
+private fun ToolButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(19.dp)) }
 }
 
 private fun Map<Int, Tweak>.styles(): Map<Int, ButtonStyle> =
@@ -533,6 +596,7 @@ private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
 }
 
 private fun DrawScope.label(text: String, center: Offset, size: Float, color: Long) {
+    labelPaint.letterSpacing = if (text.length > 2) 0.06f else 0f
     labelPaint.textSize = size
     labelPaint.color = color.toInt()
     drawIntoCanvas {
@@ -550,35 +614,89 @@ enum class ButtonStyle(val label: String) {
 private val CONTRAST_FILL = Color(0xFFF2F2F5)
 private val CONTRAST_TEXT = 0xFF111114
 
+/** v1 look of a button colour: tinted glass, or neutral glass for dark ones. */
+private class Glass(val fill: Color, val edge: Color, val text: Color)
+
+private fun glass(fill: Long, text: Long): Glass {
+    val c = Color(fill)
+    val dark = c.red * 0.299f + c.green * 0.587f + c.blue * 0.114f < 0.22f
+    val t = Color(text)
+    return when {
+        // Neutral (Nintendo) buttons, or coloured symbols on dark (PlayStation).
+        dark && t == Color.White -> Glass(Color.White.copy(alpha = 0.07f), Color.White.copy(alpha = 0.16f), Color.White)
+        dark -> Glass(Color.White.copy(alpha = 0.06f), t.copy(alpha = 0.35f), lift(t, 0.15f))
+        else -> Glass(c.copy(alpha = 0.2f), c.copy(alpha = 0.6f), lift(c, 0.4f))
+    }
+}
+
+private fun lift(c: Color, t: Float) = Color(c.red + (1 - c.red) * t, c.green + (1 - c.green) * t, c.blue + (1 - c.blue) * t)
+
+private val SYMBOLS = setOf("✕", "○", "□", "△", "▲", "▼", "◀", "▶")
+
+/** Console symbols drawn as shapes, exactly centred (a font's glyphs are not). */
+private fun DrawScope.symbol(text: String, c: Offset, size: Float, color: Color) {
+    val s = size * 0.5f
+    val stroke = Stroke(width = size * 0.11f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+    val tri = { pts: List<Offset>, filled: Boolean ->
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(pts[0].x, pts[0].y); lineTo(pts[1].x, pts[1].y); lineTo(pts[2].x, pts[2].y); close()
+        }
+        if (filled) drawPath(path, color) else drawPath(path, color, style = stroke)
+    }
+    when (text) {
+        "✕" -> {
+            val d = s * 0.78f
+            drawLine(color, c + Offset(-d, -d), c + Offset(d, d), stroke.width, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(color, c + Offset(d, -d), c + Offset(-d, d), stroke.width, androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        "○" -> drawCircle(color, s * 0.85f, c, style = stroke)
+        "□" -> {
+            val d = s * 0.74f
+            drawRoundRect(color, c - Offset(d, d), Size(d * 2, d * 2), CornerRadius(size * 0.05f), style = stroke)
+        }
+        // Optical centre: the triangle's centroid sits on the button's centre.
+        "△" -> tri(listOf(c + Offset(0f, -s * 0.92f), c + Offset(s * 0.95f, s * 0.7f), c + Offset(-s * 0.95f, s * 0.7f)), false)
+        "▲" -> tri(listOf(c + Offset(0f, -s * 0.7f), c + Offset(s * 0.75f, s * 0.5f), c + Offset(-s * 0.75f, s * 0.5f)), true)
+        "▼" -> tri(listOf(c + Offset(0f, s * 0.7f), c + Offset(s * 0.75f, -s * 0.5f), c + Offset(-s * 0.75f, -s * 0.5f)), true)
+        "◀" -> tri(listOf(c + Offset(-s * 0.7f, 0f), c + Offset(s * 0.5f, -s * 0.75f), c + Offset(s * 0.5f, s * 0.75f)), true)
+        "▶" -> tri(listOf(c + Offset(s * 0.7f, 0f), c + Offset(-s * 0.5f, -s * 0.75f), c + Offset(-s * 0.5f, s * 0.75f)), true)
+    }
+}
+
+private fun DrawScope.buttonLabel(text: String, c: Offset, size: Float, color: Color) {
+    if (text in SYMBOLS) symbol(text, c, size, color) else label(text, c, size, color.toArgb().toLong() and 0xFFFFFFFFL)
+}
+
 private fun DrawScope.drawButton(b: Control.Button, pressed: Int, axisDown: Boolean, accent: Long, style: ButtonStyle = ButtonStyle.ORIGINAL) {
     val h = size.height
     val c = Offset(b.x * size.width, b.y * h)
     val r = b.r * h
     val down = if (b.axis >= 0) axisDown else pressed and (1 shl b.id) != 0
-    val base = when (style) {
-        ButtonStyle.ORIGINAL -> Color(b.fill)
-        ButtonStyle.CONTRAST -> CONTRAST_FILL
-        ButtonStyle.OUTLINE -> Color.Black.copy(alpha = 0.25f)
+    val g = when (style) {
+        ButtonStyle.ORIGINAL -> if (b.pill) Glass(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.88f)) else glass(b.fill, b.text)
+        ButtonStyle.CONTRAST -> Glass(CONTRAST_FILL, CONTRAST_FILL, Color(CONTRAST_TEXT))
+        ButtonStyle.OUTLINE -> Glass(Color.Black.copy(alpha = 0.25f), Color.White, Color.White)
     }
-    val fill = if (down) (if (style == ButtonStyle.CONTRAST) Color(accent) else lerpWhite(base)) else base
-    val text = when (style) {
-        ButtonStyle.ORIGINAL -> b.text
-        ButtonStyle.CONTRAST -> if (down) 0xFFFFFFFF else CONTRAST_TEXT
-        ButtonStyle.OUTLINE -> 0xFFFFFFFF
+    val fill = when {
+        !down -> g.fill
+        style == ButtonStyle.CONTRAST -> Color(accent)
+        else -> lift(g.fill.copy(alpha = 1f), 0.0f).copy(alpha = minOf(1f, g.fill.alpha + 0.3f))
     }
-    val outline = style == ButtonStyle.OUTLINE
+    val text = if (down && style == ButtonStyle.CONTRAST) Color.White else g.text
+    val edgeW = if (style == ButtonStyle.OUTLINE) 4f else 1.5f * density
     if (b.pill) {
         val half = Size(r * 2.2f, r * 1.1f)
-        drawRoundRect(fill, c - Offset(half.width, half.height), half * 2f, CornerRadius(half.height))
-        if (outline) drawRoundRect(Color.White, c - Offset(half.width, half.height), half * 2f, CornerRadius(half.height), style = Stroke(4f))
-        if (down) drawRoundRect(Color(accent), c - Offset(half.width, half.height), half * 2f, CornerRadius(half.height), style = Stroke(4f))
-        label(b.label, c, r * 0.8f, text)
+        val tl = c - Offset(half.width, half.height)
+        drawRoundRect(fill, tl, half * 2f, CornerRadius(half.height))
+        drawRoundRect(if (down) Color(accent) else g.edge, tl, half * 2f, CornerRadius(half.height), style = Stroke(if (down) 2.5f * density else edgeW))
+        label(b.label, c, r * 0.62f, text.toArgb().toLong() and 0xFFFFFFFFL)
     } else {
-        drawCircle(Color.Black.copy(alpha = 0.35f), r, c + Offset(0f, r * 0.08f))
+        // Shadow, then the glass, then its rim.
+        drawCircle(Color.Black.copy(alpha = 0.35f), r * 1.04f, c + Offset(0f, r * 0.12f))
+        drawCircle(PAD_BG, r, c)
         drawCircle(fill, r, c)
-        if (outline) drawCircle(Color.White, r, c, style = Stroke(5f))
-        if (down) drawCircle(Color(accent), r, c, style = Stroke(5f))
-        label(b.label, c, r * 0.9f, text)
+        drawCircle(if (down) Color(accent) else g.edge, r, c, style = Stroke(if (down) 3f * density else edgeW))
+        buttonLabel(b.label, c, r * 0.78f, text)
     }
 }
 
@@ -586,56 +704,70 @@ private fun DrawScope.drawDpad(d: Control.Dpad, pressed: Int, accent: Long, styl
     val h = size.height
     val c = Offset(d.x * size.width, d.y * h)
     val r = d.r * h
-    val arm = r * 0.36f
-    val corner = CornerRadius(arm * 0.4f)
+    val arm = r * 0.34f
+    val corner = CornerRadius(arm * 0.5f)
     val base = when (style) {
-        ButtonStyle.ORIGINAL -> Color(0xFF16161B)
+        ButtonStyle.ORIGINAL -> Color.White.copy(alpha = 0.065f)
         ButtonStyle.CONTRAST -> CONTRAST_FILL
         ButtonStyle.OUTLINE -> Color.Black.copy(alpha = 0.25f)
     }
-    drawCircle(Color.Black.copy(alpha = 0.18f), r * 1.12f, c)
-    drawCircle(Color.White.copy(alpha = 0.08f), r * 1.12f, c, style = Stroke(2f))
     val vertical = Offset(c.x - arm, c.y - r) to Size(arm * 2, r * 2)
     val horizontal = Offset(c.x - r, c.y - arm) to Size(r * 2, arm * 2)
-    for ((o, s) in listOf(vertical, horizontal)) drawRoundRect(base, o, s, corner)
-    // Always outlined, so the cross reads on dark backgrounds too.
-    val edge = if (style == ButtonStyle.ORIGINAL) Color.White.copy(alpha = 0.35f) else Color.White
-    if (style != ButtonStyle.CONTRAST) for ((o, s) in listOf(vertical, horizontal)) drawRoundRect(edge, o, s, corner, style = Stroke(if (style == ButtonStyle.OUTLINE) 4f else 2.5f))
-    // Arrows: which way each arm goes.
-    val arrow = if (style == ButtonStyle.CONTRAST) Color(CONTRAST_TEXT) else Color.White.copy(alpha = 0.7f)
-    val a = arm * 0.45f
-    val tip = r * 0.82f
-    for ((dx, dy) in listOf(0f to -1f, 0f to 1f, -1f to 0f, 1f to 0f)) {
-        val p = c + Offset(dx * tip, dy * tip)
-        val back = c + Offset(dx * (tip - a), dy * (tip - a))
-        val side = Offset(dy * a * 0.8f, dx * a * 0.8f)
-        drawPath(androidx.compose.ui.graphics.Path().apply {
-            moveTo(p.x, p.y); lineTo(back.x + side.x, back.y + side.y); lineTo(back.x - side.x, back.y - side.y); close()
-        }, arrow)
+    // One cross: drawn as a single path so the arms do not overlap visibly.
+    val cross = androidx.compose.ui.graphics.Path().apply {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(Rect(vertical.first, vertical.second), corner))
+        val hz = androidx.compose.ui.graphics.Path().apply {
+            addRoundRect(androidx.compose.ui.geometry.RoundRect(Rect(horizontal.first, horizontal.second), corner))
+        }
+        op(this, hz, androidx.compose.ui.graphics.PathOperation.Union)
     }
-    val hl = Color(accent).copy(alpha = 0.85f)
+    drawPath(cross, Color.Black.copy(alpha = 0.3f), alpha = 1f)
+    drawPath(cross, PAD_BG)
+    drawPath(cross, base)
+    if (style != ButtonStyle.CONTRAST) {
+        drawPath(cross, if (style == ButtonStyle.OUTLINE) Color.White else Color.White.copy(alpha = 0.18f),
+            style = Stroke(if (style == ButtonStyle.OUTLINE) 4f else 1.3f * density))
+    }
+    drawCircle(Color.White.copy(alpha = 0.05f), arm * 0.42f, c)
+    val hl = Color(accent).copy(alpha = 0.55f)
     if (pressed and (1 shl Btn.UP) != 0) drawRoundRect(hl, Offset(c.x - arm, c.y - r), Size(arm * 2, r - arm), corner)
     if (pressed and (1 shl Btn.DOWN) != 0) drawRoundRect(hl, Offset(c.x - arm, c.y + arm), Size(arm * 2, r - arm), corner)
     if (pressed and (1 shl Btn.LEFT) != 0) drawRoundRect(hl, Offset(c.x - r, c.y - arm), Size(r - arm, arm * 2), corner)
     if (pressed and (1 shl Btn.RIGHT) != 0) drawRoundRect(hl, Offset(c.x + arm, c.y - arm), Size(r - arm, arm * 2), corner)
+    // Arrows: which way each arm goes.
+    val arrow = if (style == ButtonStyle.CONTRAST) Color(CONTRAST_TEXT) else Color.White.copy(alpha = 0.72f)
+    val a = arm * 0.42f
+    val tip = r * 0.78f
+    for ((dx, dy) in listOf(0f to -1f, 0f to 1f, -1f to 0f, 1f to 0f)) {
+        val p = c + Offset(dx * tip, dy * tip)
+        val back = c + Offset(dx * (tip - a * 1.4f), dy * (tip - a * 1.4f))
+        val side = Offset(dy * a, dx * a)
+        drawPath(androidx.compose.ui.graphics.Path().apply {
+            moveTo(p.x, p.y); lineTo(back.x + side.x, back.y + side.y); lineTo(back.x - side.x, back.y - side.y); close()
+        }, arrow)
+    }
 }
 
 private fun DrawScope.drawStick(s: Control.Stick, value: Offset, accent: Long, style: ButtonStyle = ButtonStyle.ORIGINAL) {
     val h = size.height
     val c = Offset(s.x * size.width, s.y * h)
     val r = s.r * h
-    drawCircle(Color.Black.copy(alpha = 0.3f), r, c)
-    drawCircle(Color.White.copy(alpha = if (style == ButtonStyle.ORIGINAL) 0.12f else 0.8f), r, c, style = Stroke(if (style == ButtonStyle.ORIGINAL) 3f else 4f))
-    val knob = c + value * (r * 0.6f)
+    val original = style == ButtonStyle.ORIGINAL
+    drawCircle(Color.White.copy(alpha = 0.04f), r, c)
+    drawCircle(Color.White.copy(alpha = if (original) 0.14f else 0.8f), r, c, style = Stroke(if (original) 1.2f * density else 4f))
+    drawCircle(Color.White.copy(alpha = 0.025f), r * 0.82f, c, style = Stroke(r * 0.12f))
+    val knob = c + value * (r * 0.5f)
     val active = value != Offset.Zero
+    val kr = r * 0.52f
     val tint = when (style) {
-        ButtonStyle.ORIGINAL -> Color(s.tint)
+        ButtonStyle.ORIGINAL -> if (s.tint == 0xFF3A3A46) Color(0xFF1A1A2B) else Color(s.tint)
         ButtonStyle.CONTRAST -> CONTRAST_FILL
         ButtonStyle.OUTLINE -> Color.Black.copy(alpha = 0.25f)
     }
-    drawCircle(if (active) lerpWhite(tint) else tint, r * 0.48f, knob)
-    if (style == ButtonStyle.OUTLINE) drawCircle(Color.White, r * 0.48f, knob, style = Stroke(4f))
-    if (active) drawCircle(Color(accent), r * 0.48f, knob, style = Stroke(4f))
+    drawCircle(Color.Black.copy(alpha = 0.45f), kr * 1.05f, knob + Offset(0f, kr * 0.15f))
+    drawCircle(tint, kr, knob)
+    drawCircle(if (active) Color(accent) else Color.White.copy(alpha = 0.22f), kr, knob, style = Stroke(if (active) 3f * density else 1.5f * density))
+    drawCircle(Color(accent), 5f * density, knob)
 }
 private fun lerpWhite(c: Color) = Color(
     min(1f, c.red + (1 - c.red) * 0.35f),

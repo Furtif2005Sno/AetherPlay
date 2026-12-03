@@ -9,7 +9,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Manette">
-<meta name="theme-color" content="#0d0b14">
+<meta name="theme-color" content="#07070f">
 <link rel="manifest" href="/manifest.json">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/icon.png">
@@ -17,7 +17,7 @@
 <style>
   * { box-sizing: border-box; }
   html, body {
-    margin: 0; height: 100%; overflow: hidden; background: #0d0b14; color: #fff;
+    margin: 0; height: 100%; overflow: hidden; background: #07070f; color: #fff;
     font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
     /* No zoom, scroll, selection, callout or tap flash, whatever the fingers do. */
     touch-action: none; overscroll-behavior: none;
@@ -54,22 +54,44 @@
   #pad { position: fixed; top: 0; left: 0; overflow: hidden; }
   #pad.rotated { transform-origin: top left; transform: rotate(90deg); }
   #pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  /* Centered between the shoulder buttons (L / R sit in the top corners). */
+  /* Between the shoulder buttons (L / R sit in the top corners); JS sets the side padding. */
   #bar {
-    position: absolute; top: 6px; left: 50%; transform: translateX(-50%); max-width: 46%;
+    position: absolute; top: 12px; left: 0; right: 0; height: 40px; padding: 0 20px;
     display: flex; align-items: center; gap: 6px; font-size: 13px; pointer-events: none;
   }
-  #bar.wide { max-width: 94%; }
-  #bar > * { pointer-events: auto; }
-  #player { white-space: nowrap; font-weight: 800; padding: 4px 10px; border-radius: 999px; background: #8b5cf6; }
-  #title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; pointer-events: none; }
-  #warn { color: #ffa94d; font-size: 11px; pointer-events: none; }
-  .tb {
-    background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 9px;
-    padding: 6px 10px; font-size: 13px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  #bar > button { pointer-events: auto; }
+  #player {
+    white-space: nowrap; font-weight: 800; padding: 7px 14px; border-radius: 999px; margin-right: 6px;
+    background: linear-gradient(90deg, #8833ef, #f97202);
   }
-  .tb.strong { font-weight: 700; background: #8b5cf6; border-color: #8b5cf6; }
-  .dot { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid #fff; display: inline-block; }
+  #player.off { background: #4a4658; }
+  #title { font-weight: 600; font-size: 14px; color: rgba(255,255,255,.86); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #bar .spacer { flex: 1; }
+  /* Square glass tools, 40 px targets. */
+  .tb {
+    width: 40px; height: 40px; flex: none; padding: 0; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; color: #fff;
+  }
+  .tb svg { width: 19px; height: 19px; fill: currentColor; }
+  .tb.quit { color: #ff6b6b; }
+  .tb.on { color: var(--accent, #8b5cf6); }
+  #editbar {
+    position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); max-width: 96%;
+    display: flex; align-items: center; gap: 2px; padding: 2px 8px; border-radius: 999px;
+    background: rgba(0,0,0,.6); font-size: 13px; white-space: nowrap;
+  }
+  #editHint { padding: 0 8px; }
+  .eb { background: none; border: 0; padding: 9px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: #fff; }
+  .eb.strong { font-weight: 700; color: var(--accent, #8b5cf6); }
+  .banner {
+    position: absolute; left: 80px; right: 80px; bottom: 6px; margin: 0 auto; width: fit-content;
+    padding: 6px 12px; border-radius: 12px; font-size: 13px; text-align: center; pointer-events: none;
+    background: rgba(179,38,30,.8);
+  }
+  .banner.grey { background: rgba(58,54,72,.8); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #fff; display: inline-block; }
+  #safe { position: fixed; visibility: hidden; pointer-events: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .hidden { display: none !important; }
   #toast {
     position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(0,0,0,.7);
@@ -95,23 +117,27 @@
   </div>
 </div>
 
+<div id="safe"></div>
 <div id="pad" class="hidden">
   <canvas id="cv"></canvas>
   <div id="bar">
-    <span id="player">—</span>
+    <span id="player" class="hidden"></span>
     <span id="title"></span>
-    <span id="warn" class="hidden">Wi-Fi : menus seulement</span>
-    <!-- Normal -->
-    <button class="tb nrm" id="bFull" title="Plein écran">⛶</button>
-    <button class="tb nrm" id="bBack" title="Fond">🖼</button>
-    <button class="tb nrm" id="bEdit" title="Personnaliser">✎</button>
-    <button class="tb nrm hidden" id="bQuit" title="Quitter le jeu">✕</button>
-    <!-- Personnaliser -->
-    <button class="tb edt hidden" id="bStyle">Style</button>
-    <button class="tb edt hidden" id="bColor">Couleur <span class="dot" id="colorDot"></span></button>
-    <button class="tb edt hidden" id="bReset">Réinitialiser</button>
-    <button class="tb edt strong hidden" id="bOk">OK</button>
+    <span class="spacer"></span>
+    <button class="tb quit hidden" id="bQuit" title="Quitter le jeu"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+    <button class="tb" id="bFull" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+    <button class="tb" id="bBack" title="Fond : jaquette"><svg viewBox="0 0 24 24"><path id="backIcon" d=""/></svg></button>
+    <button class="tb" id="bEdit" title="Personnaliser"><svg viewBox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></button>
   </div>
+  <!-- Personnaliser -->
+  <div id="editbar" class="hidden">
+    <span id="editHint">Glisse une commande pour la déplacer</span>
+    <button class="eb" id="bStyle">Style</button>
+    <button class="eb" id="bColor">Couleur <span class="dot" id="colorDot"></span></button>
+    <button class="eb" id="bReset">Réinitialiser</button>
+    <button class="eb strong" id="bOk">Terminé</button>
+  </div>
+  <div id="warn" class="banner hidden"></div>
   <div id="toast" class="hidden"></div>
 </div>
 
@@ -274,9 +300,11 @@ const S = {
   active: new Map(), owners: new Map(), stylus: null,
   pressed: 0, axisDown: new Set(), sticks: {}, lastSent: "",
   size: { w: 1, h: 1 }, rotated: false, dirty: true,
+  placed: null, fit: { l: 20, r: 20, room: 0, tall: false },
 };
 S.tweaks = loadTweaks(S.base);
-S.layout = tweaked(S.base, S.tweaks);
+S.placed = S.base;
+S.layout = tweaked(S.placed, S.tweaks);
 
 const $ = (id) => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
@@ -372,7 +400,7 @@ function setBase() {
   const base = layoutFor(S.game ? S.game.platform : null, !!S.screen);
   if (base.title !== S.base.title) { S.tweaks = loadTweaks(base); S.selected = -1; }
   S.base = base;
-  S.layout = tweaked(S.base, S.tweaks);
+  place();
   releaseAll();
   refreshBar();
 }
@@ -388,21 +416,36 @@ $("go").addEventListener("click", () => {
 });
 $("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("go").click(); });
 
+const ICON_COVER = "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z";
+const ICON_PAD = "M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm-10 7H8v3H6v-3H3v-2h3V8h2v3h3v2zm4.5 2c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4-3c-.83 0-1.5-.67-1.5-1.5S18.67 9 19.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z";
+
 function refreshBar() {
-  $("player").textContent = S.off ? "Désactivée" + (S.fun ? " · " + S.fun : "")
-    : (S.player > 0 ? "J" + S.player : "—") + (S.fun ? " · " + S.fun : "");
-  $("player").style.background = S.off ? "#555" : css(S.layout.accent);
+  const who = S.off ? "Désactivée" : S.player > 0 ? "J" + S.player : null;
+  const chip = [who, S.fun || null].filter(Boolean).join(" · ");
+  $("player").textContent = chip;
+  $("player").classList.toggle("hidden", !chip);
+  $("player").classList.toggle("off", !!S.off);
   $("title").textContent = S.game ? S.game.name : S.layout.title;
-  $("warn").classList.toggle("hidden", S.wifiInput || S.off);
-  document.querySelectorAll(".nrm").forEach((e) => e.classList.toggle("hidden", S.editing));
-  document.querySelectorAll(".edt").forEach((e) => e.classList.toggle("hidden", !S.editing));
-  $("bQuit").classList.toggle("hidden", S.editing || !S.game);
-  $("bFull").classList.toggle("hidden", S.editing || !document.documentElement.requestFullscreen || standalone);
-  $("bar").classList.toggle("wide", S.editing);
-  $("bBack").textContent = S.backdrop === "controller" ? "🖼" : "🎮";
+  $("title").classList.toggle("hidden", S.fit.room < 520);
+  $("bar").style.paddingLeft = S.fit.l + "px";
+  $("bar").style.paddingRight = S.fit.r + "px";
+  $("pad").style.setProperty("--accent", css(S.layout.accent));
+  $("bQuit").classList.toggle("hidden", !S.game);
+  $("bFull").classList.toggle("hidden", !document.documentElement.requestFullscreen || standalone);
+  $("bEdit").classList.toggle("on", S.editing);
+  $("backIcon").setAttribute("d", S.backdrop === "controller" ? ICON_COVER : ICON_PAD);
+  $("bBack").title = S.backdrop === "controller" ? "Fond : jaquette" : "Fond : manette";
+  const warn = S.off ? "Manette désactivée dans AetherPlay (Réglages > Manettes) : les jeux ne la reçoivent pas."
+    : S.game && !S.wifiInput ? "Les jeux ne reçoivent pas cette manette en Wi-Fi : sur Windows, installe le pilote dans AetherPlay (Réglages > AetherPlay > Manette Android)."
+    : "";
+  $("warn").textContent = warn;
+  $("warn").classList.toggle("grey", !!S.off);
+  $("warn").classList.toggle("hidden", !warn || S.editing);
+  $("editbar").classList.toggle("hidden", !S.editing);
   if (S.editing) {
     const sel = S.selected >= 0 && S.selected < S.layout.controls.length ? S.selected : -1;
     const t = sel >= 0 ? S.tweaks[sel] || {} : null;
+    $("editHint").classList.toggle("hidden", sel >= 0);
     $("bStyle").textContent = sel >= 0 ? "Style : " + (t.style ? STYLE_LABEL[t.style] : "comme les autres") : "Style : " + STYLE_LABEL[S.style];
     $("bColor").classList.toggle("hidden", sel < 0 || S.layout.controls[sel].k === "d");
     $("colorDot").style.background = t && t.color != null ? css(t.color) : "transparent";
@@ -410,11 +453,12 @@ function refreshBar() {
   S.dirty = true;
 }
 
-$("bEdit").addEventListener("click", () => { S.editing = true; S.selected = -1; releaseAll(); refreshBar(); });
+$("bEdit").addEventListener("click", () => { S.editing = !S.editing; S.selected = -1; releaseAll(); refreshBar(); });
 $("bOk").addEventListener("click", () => { S.editing = false; S.selected = -1; edit.clear(); refreshBar(); });
 $("bReset").addEventListener("click", () => {
   if (S.selected >= 0) delete S.tweaks[S.selected]; else S.tweaks = {};
-  saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.base, S.tweaks); refreshBar();
+  S.selected = -1;
+  saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.placed, S.tweaks); refreshBar();
 });
 $("bStyle").addEventListener("click", () => {
   if (S.selected >= 0) {
@@ -433,7 +477,7 @@ $("bColor").addEventListener("click", () => {
   const next = COLORS[(COLORS.indexOf(t.color ?? null) + 1) % COLORS.length];
   t.color = next;
   if (next != null) t.style = "original"; // a colour shows with the Origine style
-  S.tweaks[S.selected] = t; saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.base, S.tweaks); refreshBar();
+  S.tweaks[S.selected] = t; saveTweaks(S.base, S.tweaks); S.layout = tweaked(S.placed, S.tweaks); refreshBar();
 });
 $("bBack").addEventListener("click", () => {
   S.backdrop = S.backdrop === "controller" ? "cover" : "controller";
@@ -462,7 +506,108 @@ function resize() {
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   S.size = { w, h };
+  place();
   releaseAll();
+  refreshBar();
+}
+
+// ---------------------------------------------------------------- placement
+// Same rules as the apps (android …/pad/Arrange.kt, ios/AetherPlay/Arrange.swift):
+// the layouts are drawn for a phone held sideways (fractions of 844 × 390 px);
+// each control goes to the same place relative to the thumb it belongs to,
+// scaled from the short side (never under a 44 px target, never giant on a
+// tablet); shoulders in the top corners; Select / Start at the bottom centre
+// when the thumbs leave room, else under the top bar; the second screen (DS,
+// Wii U) as large as fits between the thumbs.
+const REF_W = 844, REF_H = 390, PAD_TOP = 58;
+function frame(w, h) {
+  const c = clamp(Math.min(h * 0.46, w * 0.48, w * 0.26), 160, 236), side = clamp(w * 0.03, 20, 40);
+  const lo = PAD_TOP + c / 2 + 8, hi = Math.max(lo, h - c / 2 - 16);
+  return { c, side, cy: clamp(h - Math.max(h * 0.38, c / 2 + 26), lo, hi), lx: side + c / 2, rx: w - side - c / 2 };
+}
+const halfOf = (c, r) => (c.k === "b" && c.pill ? { w: r * 2.2, h: r * 1.1 } : { w: r, h: r });
+function roleOf(c) {
+  if (c.k === "b" && c.pill && c.y < 0.16) return "shoulder";
+  if (c.k === "b" && c.y > 0.8 && c.x > 0.3 && c.x < 0.7) return "center";
+  return c.x < 0.5 ? "left" : "right";
+}
+function arrange(layout, w, h) {
+  const ref = frame(REF_W, REF_H), f = frame(w, h), k = f.c / ref.c;
+  const sScale = clamp(clamp(w * 0.11, 84, 128) / (REF_W * 0.11), 0.9, 1.3);
+  const out = [];
+  let innerL = f.lx + f.c / 2, innerR = f.rx - f.c / 2, insetL = f.side, insetR = f.side, lowest = 0;
+  layout.controls.forEach((c, i) => {
+    const px = c.x * REF_W, py = c.y * REF_H, pr = c.r * REF_H, role = roleOf(c);
+    if (role === "shoulder") {
+      const r = pr * sScale, hf = halfOf(c, r);
+      const x = c.x < 0.5 ? px * sScale : w - (REF_W - px) * sScale;
+      out[i] = { x, y: 12 + hf.h, r };
+      if (c.x < 0.5) insetL = Math.max(insetL, x + hf.w); else insetR = Math.max(insetR, w - x + hf.w);
+    } else if (role === "center") {
+      out[i] = { x: px, y: py, r: c.k === "b" && !c.pill ? Math.max(pr, 22) : pr };
+    } else {
+      const left = role === "left";
+      const r = c.k === "b" && !c.pill ? Math.max(pr * k, 22) : pr * k, hf = halfOf(c, r);
+      let x = left ? f.lx + (px - ref.lx) * k : f.rx + (px - ref.rx) * k;
+      let y = f.cy + (py - ref.cy) * k;
+      x = left ? clamp(x, hf.w + 8, Math.max(hf.w + 8, w - hf.w - 8)) : clamp(x, Math.min(w - hf.w - 8, hf.w + 8), w - hf.w - 8);
+      y = clamp(y, PAD_TOP + hf.h * 0.9, Math.max(PAD_TOP + hf.h * 0.9, h - hf.h - 10));
+      out[i] = { x, y, r };
+      if (left) innerL = Math.max(innerL, x + hf.w); else innerR = Math.min(innerR, x - hf.w);
+      lowest = Math.max(lowest, y + hf.h);
+    }
+  });
+  // Menu buttons, kept at their phone size and spacing.
+  const centre = layout.controls.map((c, i) => i).filter((i) => roleOf(layout.controls[i]) === "center");
+  let bottomFree = h - 60;
+  if (centre.length) {
+    const ext = centre.map((i) => halfOf(layout.controls[i], out[i].r));
+    const minX = Math.min(...centre.map((i, j) => out[i].x - ext[j].w)), maxX = Math.max(...centre.map((i, j) => out[i].x + ext[j].w));
+    const mid = (minX + maxX) / 2, screen = !!layout.screen;
+    const roomy = innerR - innerL >= maxX - minX + 48 && !screen;
+    // Tall screens: room under the thumbs.
+    const below = !roomy && !screen && h - 18 - lowest >= Math.max(...ext.map((e) => e.h)) * 2 + 16;
+    const cx = roomy ? (innerL + innerR) / 2 : w / 2;
+    centre.forEach((i, j) => {
+      const hh = ext[j].h;
+      out[i].x = cx + (out[i].x - mid);
+      out[i].y = roomy || below ? h - 18 - hh : screen ? h - 14 - hh : PAD_TOP + 14 + hh;
+      if (screen) bottomFree = Math.min(bottomFree, out[i].y - hh - 12);
+    });
+  }
+  let area = null;
+  if (layout.screen) {
+    const x0 = innerL + 20, x1 = Math.max(x0 + 40, innerR - 20), y0 = PAD_TOP + 8, y1 = Math.max(y0 + 40, bottomFree);
+    area = { x0: x0 / w, y0: y0 / h, x1: x1 / w, y1: y1 / h };
+  }
+  return {
+    layout: { ...layout, screen: area, controls: layout.controls.map((c, i) => ({ ...c, x: out[i].x / w, y: out[i].y / h, r: out[i].r / h })) },
+    insetLeft: insetL + 8, insetRight: insetR + 8,
+  };
+}
+
+/** Room the notch and the home indicator take, in pad coordinates. */
+function safeArea() {
+  const st = getComputedStyle($("safe")), px = (v) => parseFloat(v) || 0;
+  const t = px(st.paddingTop), r = px(st.paddingRight), b = px(st.paddingBottom), l = px(st.paddingLeft);
+  // Turned pad: its left is the screen's top, its bottom the screen's left.
+  return S.rotated ? { l: t, r: b, b: l } : { l, r, b };
+}
+
+/** The current layout placed on this screen, inside the safe area. */
+function place() {
+  const { w, h } = S.size, sa = safeArea();
+  const sw = Math.max(1, w - sa.l - sa.r), sh = Math.max(1, h - sa.b);
+  const fit = arrange(S.base, sw, sh), L = fit.layout;
+  L.controls = L.controls.map((c) => ({ ...c, x: (sa.l + c.x * sw) / w, y: (c.y * sh) / h, r: (c.r * sh) / h }));
+  if (L.screen) {
+    const a = L.screen;
+    L.screen = { x0: (sa.l + a.x0 * sw) / w, y0: (a.y0 * sh) / h, x1: (sa.l + a.x1 * sw) / w, y1: (a.y1 * sh) / h };
+  }
+  S.placed = L;
+  S.fit = { l: sa.l + fit.insetLeft, r: sa.r + fit.insetRight, room: sw - fit.insetLeft - fit.insetRight, tall: sh >= 560 };
+  S.layout = tweaked(S.placed, S.tweaks);
+  $("editbar").style.bottom = $("warn").style.bottom = Math.max(6, sa.b) + "px";
 }
 window.addEventListener("resize", resize);
 window.addEventListener("orientationchange", () => setTimeout(resize, 200));
@@ -635,7 +780,7 @@ function editMove(id, p) {
     t.dy = editStart.tweak.dy + (p.y - editStart.p0.y) / S.size.h;
   }
   S.tweaks[S.selected] = t;
-  S.layout = tweaked(S.base, S.tweaks); S.dirty = true;
+  S.layout = tweaked(S.placed, S.tweaks); S.dirty = true;
 }
 function editUp(id) {
   edit.delete(id);
@@ -650,10 +795,6 @@ function css(argb, alpha) {
   const a = alpha ?? ((argb >>> 24) & 255) / 255;
   return `rgba(${(argb >>> 16) & 255},${(argb >>> 8) & 255},${argb & 255},${a})`;
 }
-function lighter(argb) {
-  const ch = (s) => { const v = ((argb >>> s) & 255) / 255; return Math.round((v + (1 - v) * 0.35) * 255); };
-  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
-}
 function rr(x, y, w, h, r) {
   const p = new Path2D(); r = Math.max(0, Math.min(r, w / 2, h / 2));
   p.moveTo(x + r, y); p.arcTo(x + w, y, x + w, y + h, r); p.arcTo(x + w, y + h, x, y + h, r);
@@ -661,56 +802,63 @@ function rr(x, y, w, h, r) {
   return p;
 }
 function disc(x, y, r) { const p = new Path2D(); p.arc(x, y, Math.max(0, r), 0, Math.PI * 2); return p; }
-function text(t, x, y, size, color) {
-  ctx.fillStyle = color; ctx.font = `700 ${Math.max(6, size)}px -apple-system, system-ui, sans-serif`;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t, x, y + size * 0.05);
+function text(t, x, y, size, color, weight = 700) {
+  size = Math.max(6, size);
+  ctx.fillStyle = color; ctx.font = `${weight} ${size}px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const spaced = "letterSpacing" in ctx && t.length > 2;
+  if (spaced) ctx.letterSpacing = size * 0.06 + "px";
+  ctx.fillText(t, x, y + size * 0.05);
+  if (spaced) ctx.letterSpacing = "0px";
 }
 
-function drawBody(b) {
-  const { w, h } = S.size;
-  const R = (l, t, r, bt, rad) => rr(l * w, t * h, (r - l) * w, (bt - t) * h, rad * h);
-  const D = (x, y, r) => disc(x * w, y * h, r * h);
-  const U = (parts) => { const p = new Path2D(); parts.forEach((q) => p.addPath(q)); return p; };
-  const shape = (p, color, rim = true) => {
-    ctx.save(); ctx.translate(0, 0.015 * h); ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill(p, "nonzero"); ctx.restore();
-    ctx.fillStyle = color; ctx.fill(p, "nonzero");
-    if (rim) { ctx.strokeStyle = "rgba(255,255,255,.1)"; ctx.lineWidth = 1.5; ctx.stroke(p); }
-  };
-  const fill = (p, color) => { ctx.fillStyle = color; ctx.fill(p, "nonzero"); };
-  const main = css(b.main), second = css(b.second), accent = css(b.accent);
-  switch (b.shape) {
-    case "dogbone":
-      shape(U([D(0.2, 0.6, 0.38), D(0.8, 0.6, 0.38), R(0.2, 0.3, 0.8, 0.94, 0.2)]), main, false);
-      fill(R(0.36, 0.4, 0.64, 0.8, 0.12), second); fill(D(0.84, 0.56, 0.3), accent); fill(D(0.17, 0.58, 0.24), css(b.second, 0.6));
-      break;
-    case "brick":
-      shape(R(0.03, 0.2, 0.97, 0.98, 0.08), main); fill(R(0.06, 0.3, 0.94, 0.93, 0.05), second);
-      for (let i = 0; i < 3; i++) { ctx.fillStyle = accent; ctx.fillRect(0.42 * w, (0.42 + i * 0.08) * h, 0.16 * w, 0.025 * h); }
-      break;
-    case "trident":
-      shape(U([R(0.03, 0.18, 0.97, 0.6, 0.2), R(0.03, 0.4, 0.16, 0.98, 0.07), R(0.18, 0.4, 0.33, 0.98, 0.07), R(0.64, 0.4, 0.97, 0.98, 0.12)]), main, false);
-      fill(R(0.4, 0.26, 0.6, 0.5, 0.1), second);
-      break;
-    case "handles":
-      shape(U([R(0.05, 0.18, 0.95, 0.66, 0.24), D(0.19, 0.7, 0.29), D(0.81, 0.7, 0.29), R(0.28, 0.45, 0.72, 0.92, 0.18)]), main, false);
-      fill(R(0.4, 0.26, 0.6, 0.56, 0.1), second);
-      break;
-    case "joycons":
-      fill(R(0.38, 0.22, 0.62, 0.94, 0.04), "#15161a"); fill(R(0.4, 0.27, 0.6, 0.89, 0.02), "#26282e");
-      shape(R(0.02, 0.17, 0.4, 0.98, 0.3), main); shape(R(0.6, 0.17, 0.98, 0.98, 0.3), second);
-      ctx.fillStyle = accent; ctx.fillRect(0.385 * w, 0.25 * h, 0.012 * w, 0.66 * h); ctx.fillRect(0.603 * w, 0.25 * h, 0.012 * w, 0.66 * h);
-      break;
-    case "handheld":
-      shape(R(0.02, 0.17, 0.98, 0.98, 0.3), main); fill(R(0.37, 0.24, 0.63, 0.8, 0.06), "#15161a"); fill(R(0.39, 0.29, 0.61, 0.75, 0.03), second);
-      break;
-    case "panel":
-      shape(R(0.02, 0.2, 0.98, 0.98, 0.04), main); ctx.fillStyle = accent; ctx.fillRect(0.02 * w, 0.24 * h, 0.96 * w, 0.03 * h);
-      fill(R(0.04, 0.32, 0.96, 0.94, 0.03), second);
-      break;
+// v1 look, same as the apps: tinted glass buttons, neutral glass for dark ones.
+const PAD_BG = "#07070f", CONTRAST_FILL = "#f2f2f5", CONTRAST_TEXT = "#111114";
+const rgb = (argb) => [((argb >>> 16) & 255) / 255, ((argb >>> 8) & 255) / 255, (argb & 255) / 255];
+const rgba = (c, a = 1) => `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
+const lift = (c, t) => c.map((v) => v + (1 - v) * t);
+function glass(fill, textColor) {
+  const c = rgb(fill), t = rgb(textColor), dark = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114 < 0.22;
+  // Neutral (Nintendo) buttons, or coloured symbols on dark (PlayStation).
+  if (dark && textColor === WHITE) return { base: [1, 1, 1], a: 0.07, edge: "rgba(255,255,255,.16)", text: "#fff" };
+  if (dark) return { base: [1, 1, 1], a: 0.06, edge: rgba(t, 0.35), text: rgba(lift(t, 0.15)) };
+  return { base: c, a: 0.2, edge: rgba(c, 0.6), text: rgba(lift(c, 0.4)) };
+}
+
+const SYMBOLS = new Set(["✕", "○", "□", "△", "▲", "▼", "◀", "▶"]);
+/** Console symbols drawn as shapes, exactly centred (a font's glyphs are not). */
+function symbol(t, x, y, size, color) {
+  const s = size * 0.5, p = new Path2D();
+  const tri = (a, b, c) => { p.moveTo(x + a[0], y + a[1]); p.lineTo(x + b[0], y + b[1]); p.lineTo(x + c[0], y + c[1]); p.closePath(); };
+  let filled = true;
+  switch (t) {
+    case "✕": { const d = s * 0.78; p.moveTo(x - d, y - d); p.lineTo(x + d, y + d); p.moveTo(x + d, y - d); p.lineTo(x - d, y + d); filled = false; break; }
+    case "○": p.arc(x, y, s * 0.85, 0, Math.PI * 2); filled = false; break;
+    case "□": { const d = s * 0.74; p.addPath(rr(x - d, y - d, d * 2, d * 2, size * 0.05)); filled = false; break; }
+    case "△": tri([0, -s * 0.92], [s * 0.95, s * 0.7], [-s * 0.95, s * 0.7]); filled = false; break;
+    case "▲": tri([0, -s * 0.7], [s * 0.75, s * 0.5], [-s * 0.75, s * 0.5]); break;
+    case "▼": tri([0, s * 0.7], [s * 0.75, -s * 0.5], [-s * 0.75, -s * 0.5]); break;
+    case "◀": tri([-s * 0.7, 0], [s * 0.5, -s * 0.75], [s * 0.5, s * 0.75]); break;
+    case "▶": tri([s * 0.7, 0], [-s * 0.5, -s * 0.75], [-s * 0.5, s * 0.75]); break;
   }
+  if (filled) { ctx.fillStyle = color; ctx.fill(p); return; }
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = size * 0.11; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(p); ctx.restore();
+}
+const buttonLabel = (t, x, y, size, color) => (SYMBOLS.has(t) ? symbol(t, x, y, size, color) : text(t, x, y, size, color));
+
+/** The D-pad as one cross (rounded outer corners), so its outline has no inner seams. */
+function cross(x, y, r, arm, corner) {
+  const v = [[arm, -r, 1], [arm, -arm, 0], [r, -arm, 1], [r, arm, 1], [arm, arm, 0], [arm, r, 1],
+    [-arm, r, 1], [-arm, arm, 0], [-r, arm, 1], [-r, -arm, 1], [-arm, -arm, 0], [-arm, -r, 1]];
+  const p = new Path2D(); p.moveTo(x, y - r);
+  v.forEach((q, i) => {
+    const n = v[(i + 1) % v.length];
+    if (q[2]) p.arcTo(x + q[0], y + q[1], x + n[0], y + n[1], corner); else p.lineTo(x + q[0], y + q[1]);
+  });
+  p.closePath();
+  return p;
 }
 
-const CONTRAST_FILL = "#f2f2f5", CONTRAST_TEXT = "#111114";
 function drawControls() {
   const L = S.layout, accent = css(L.accent), H = S.size.h;
   L.controls.forEach((c, i) => {
@@ -718,50 +866,59 @@ function drawControls() {
     const q = pt(c), r = c.r * H;
     if (c.k === "b") {
       const down = c.axis >= 0 ? S.axisDown.has(i) : c.id >= 0 && (S.pressed & (1 << c.id)) !== 0;
-      let base, baseDown;
-      if (style === "original") { base = css(c.fill); baseDown = lighter(c.fill); }
-      else if (style === "contrast") { base = CONTRAST_FILL; baseDown = accent; }
-      else { base = "rgba(0,0,0,.25)"; baseDown = "rgba(255,255,255,.45)"; }
-      const fg = style === "original" ? css(c.text) : style === "contrast" && !down ? CONTRAST_TEXT : "#fff";
-      let shape;
-      if (c.pill) shape = rr(q.x - r * 2.2, q.y - r * 1.1, r * 4.4, r * 2.2, r * 1.1);
-      else { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill(disc(q.x, q.y + r * 0.08, r)); shape = disc(q.x, q.y, r); }
-      ctx.fillStyle = down ? baseDown : base; ctx.fill(shape);
-      if (style === "outline") { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2.5; ctx.stroke(shape); }
-      if (down) { ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.stroke(shape); }
-      text(c.label, q.x, q.y, r * (c.pill ? 0.8 : 0.9), fg);
+      const g = style === "original"
+        ? (c.pill ? { base: [1, 1, 1], a: 0.06, edge: "rgba(255,255,255,.16)", text: "rgba(255,255,255,.88)" } : glass(c.fill, c.text))
+        : style === "contrast" ? { base: rgb(0xFFF2F2F5), a: 1, edge: CONTRAST_FILL, text: CONTRAST_TEXT }
+        : { base: [0, 0, 0], a: 0.25, edge: "#fff", text: "#fff" };
+      const fill = !down ? rgba(g.base, g.a) : style === "contrast" ? accent : rgba(g.base, Math.min(1, g.a + 0.3));
+      const fg = down && style === "contrast" ? "#fff" : g.text;
+      const edgeW = style === "outline" ? 2 : 1.5;
+      if (c.pill) {
+        const shape = rr(q.x - r * 2.2, q.y - r * 1.1, r * 4.4, r * 2.2, r * 1.1);
+        ctx.fillStyle = fill; ctx.fill(shape);
+        ctx.strokeStyle = down ? accent : g.edge; ctx.lineWidth = down ? 2.5 : edgeW; ctx.stroke(shape);
+        text(c.label, q.x, q.y, r * 0.62, fg);
+      } else {
+        // Shadow, then the glass, then its rim.
+        ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fill(disc(q.x, q.y + r * 0.12, r * 1.04));
+        const shape = disc(q.x, q.y, r);
+        ctx.fillStyle = PAD_BG; ctx.fill(shape);
+        ctx.fillStyle = fill; ctx.fill(shape);
+        ctx.strokeStyle = down ? accent : g.edge; ctx.lineWidth = down ? 3 : edgeW; ctx.stroke(shape);
+        buttonLabel(c.label, q.x, q.y, r * 0.78, fg);
+      }
     } else if (c.k === "d") {
-      const arm = r * 0.36, corner = arm * 0.4;
-      const base = style === "original" ? "#16161b" : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
-      ctx.fillStyle = "rgba(0,0,0,.18)"; ctx.fill(disc(q.x, q.y, r * 1.12));
-      ctx.strokeStyle = "rgba(255,255,255,.08)"; ctx.lineWidth = 1; ctx.stroke(disc(q.x, q.y, r * 1.12));
-      const v = rr(q.x - arm, q.y - r, arm * 2, r * 2, corner), hz = rr(q.x - r, q.y - arm, r * 2, arm * 2, corner);
-      ctx.fillStyle = base; ctx.fill(v); ctx.fill(hz);
+      const arm = r * 0.34, corner = arm * 0.5, shape = cross(q.x, q.y, r, arm, corner);
+      ctx.fillStyle = PAD_BG; ctx.fill(shape);
+      ctx.fillStyle = style === "original" ? "rgba(255,255,255,.065)" : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
+      ctx.fill(shape);
       if (style !== "contrast") {
-        ctx.strokeStyle = style === "original" ? "rgba(255,255,255,.35)" : "#fff"; ctx.lineWidth = style === "outline" ? 2 : 1.3;
-        ctx.stroke(v); ctx.stroke(hz);
+        ctx.strokeStyle = style === "outline" ? "#fff" : "rgba(255,255,255,.18)"; ctx.lineWidth = style === "outline" ? 2 : 1.3; ctx.stroke(shape);
       }
-      ctx.fillStyle = style === "contrast" ? CONTRAST_TEXT : "rgba(255,255,255,.7)";
-      const a = arm * 0.45, tip = r * 0.82;
-      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-        const bx = q.x + dx * (tip - a), by = q.y + dy * (tip - a), p = new Path2D();
-        p.moveTo(q.x + dx * tip, q.y + dy * tip); p.lineTo(bx + dy * a * 0.8, by + dx * a * 0.8); p.lineTo(bx - dy * a * 0.8, by - dx * a * 0.8); p.closePath();
-        ctx.fill(p);
-      }
-      ctx.fillStyle = css(L.accent, 0.85);
+      ctx.fillStyle = "rgba(255,255,255,.05)"; ctx.fill(disc(q.x, q.y, arm * 0.42));
+      ctx.fillStyle = css(L.accent, 0.55);
       const parts = [[B.up, q.x - arm, q.y - r, arm * 2, r - arm], [B.down, q.x - arm, q.y + arm, arm * 2, r - arm],
         [B.left, q.x - r, q.y - arm, r - arm, arm * 2], [B.right, q.x + arm, q.y - arm, r - arm, arm * 2]];
       for (const [bit, x, y, w, h] of parts) if (S.pressed & (1 << bit)) ctx.fill(rr(x, y, w, h, corner));
+      // Arrows: which way each arm goes.
+      ctx.fillStyle = style === "contrast" ? CONTRAST_TEXT : "rgba(255,255,255,.72)";
+      const a = arm * 0.42, tip = r * 0.78;
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const bx = q.x + dx * (tip - a * 1.4), by = q.y + dy * (tip - a * 1.4), p = new Path2D();
+        p.moveTo(q.x + dx * tip, q.y + dy * tip); p.lineTo(bx + dy * a, by + dx * a); p.lineTo(bx - dy * a, by - dx * a); p.closePath();
+        ctx.fill(p);
+      }
     } else {
-      const v = S.sticks[c.axis] || { x: 0, y: 0 }, on = v.x !== 0 || v.y !== 0;
-      ctx.fillStyle = "rgba(0,0,0,.3)"; ctx.fill(disc(q.x, q.y, r));
-      ctx.strokeStyle = style === "original" ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.8)"; ctx.lineWidth = style === "original" ? 1.5 : 2;
-      ctx.stroke(disc(q.x, q.y, r));
-      const k = disc(q.x + v.x * r * 0.6, q.y + v.y * r * 0.6, r * 0.48);
-      ctx.fillStyle = style === "original" ? (on ? lighter(c.tint) : css(c.tint)) : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
-      ctx.fill(k);
-      if (style === "outline") { ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.stroke(k); }
-      if (on) { ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.stroke(k); }
+      const v = S.sticks[c.axis] || { x: 0, y: 0 }, on = v.x !== 0 || v.y !== 0, original = style === "original";
+      ctx.fillStyle = "rgba(255,255,255,.04)"; ctx.fill(disc(q.x, q.y, r));
+      ctx.strokeStyle = original ? "rgba(255,255,255,.14)" : "rgba(255,255,255,.8)"; ctx.lineWidth = original ? 1.2 : 2; ctx.stroke(disc(q.x, q.y, r));
+      ctx.strokeStyle = "rgba(255,255,255,.025)"; ctx.lineWidth = r * 0.12; ctx.stroke(disc(q.x, q.y, r * 0.82));
+      const kx = q.x + v.x * r * 0.5, ky = q.y + v.y * r * 0.5, kr = r * 0.52;
+      ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fill(disc(kx, ky + kr * 0.15, kr * 1.05));
+      ctx.fillStyle = original ? (c.tint === 0xFF3A3A46 ? "#1a1a2b" : css(c.tint)) : style === "contrast" ? CONTRAST_FILL : "rgba(0,0,0,.25)";
+      ctx.fill(disc(kx, ky, kr));
+      ctx.strokeStyle = on ? accent : "rgba(255,255,255,.22)"; ctx.lineWidth = on ? 3 : 1.5; ctx.stroke(disc(kx, ky, kr));
+      ctx.fillStyle = accent; ctx.fill(disc(kx, ky, 5));
     }
   });
   if (S.editing && S.selected >= 0 && S.selected < L.controls.length) {
@@ -773,19 +930,37 @@ function drawControls() {
 
 function draw() {
   const { w, h } = S.size, L = S.layout;
-  ctx.fillStyle = css(L.bg); ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = PAD_BG; ctx.fillRect(0, 0, w, h);
   if (S.backdrop === "cover" && S.cover) {
     const img = S.cover, sc = Math.max(w / img.width, h / img.height);
+    ctx.globalAlpha = 0.3;
     ctx.drawImage(img, (w - img.width * sc) / 2, (h - img.height * sc) / 2, img.width * sc, img.height * sc);
-    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0, 0, w, h);
-  } else drawBody(L.body);
+    ctx.globalAlpha = 1;
+  } else {
+    // A soft halo of the console's colour from the top.
+    const R = Math.max(w, h) * 0.75, g = ctx.createRadialGradient(w / 2, -R * 0.35, 0, w / 2, -R * 0.35, R);
+    g.addColorStop(0, css(L.accent, 0.16)); g.addColorStop(1, css(L.accent, 0));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+  }
+  // Tablets: the game's name in the free middle.
+  if (S.fit.tall && !L.screen && !S.editing) {
+    const cy = h / 2 - h * 0.11;
+    if (S.game) {
+      ctx.save(); if ("letterSpacing" in ctx) ctx.letterSpacing = "1.7px";
+      ctx.fillStyle = "rgba(255,255,255,.62)"; ctx.font = '700 12px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif';
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(L.title.toUpperCase(), w / 2, cy - 30); ctx.restore();
+    }
+    text(S.game ? S.game.name : L.title, w / 2, cy, 30, "#fff", 800);
+    const bar = ctx.createLinearGradient(w / 2 - 24, 0, w / 2 + 24, 0);
+    bar.addColorStop(0, "#8833ef"); bar.addColorStop(1, "#f97202");
+    ctx.fillStyle = bar; ctx.fill(rr(w / 2 - 24, cy + 26, 48, 3, 1.5));
+  }
   const r = imageRect();
   if (r) {
     ctx.fillStyle = "#000"; ctx.fill(rr(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 7));
     if (S.frame) { ctx.imageSmoothingEnabled = false; ctx.drawImage(S.frame, r.x, r.y, r.w, r.h); ctx.imageSmoothingEnabled = true; }
   }
   drawControls();
-  if (S.editing) text("Glisse un bouton pour le déplacer · deux doigts pour le redimensionner", w / 2, h - 14, 12, "rgba(255,255,255,.6)");
 }
 
 (function loop() {

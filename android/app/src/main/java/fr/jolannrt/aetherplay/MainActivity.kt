@@ -1,5 +1,7 @@
 package fr.jolannrt.aetherplay
 
+import kotlinx.coroutines.flow.map
+
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
@@ -216,8 +218,20 @@ class MainActivity : ComponentActivity() {
             if (showPad) {
                 val layout = layoutFor(game?.platform, screen = screenSize != null)
                 var tweaks by remember(layout) { mutableStateOf(tweakStore.load(layout)) }
+                // A hinge that splits the screen in two (Surface Duo, a Fold
+                // half open): its columns, where no control goes.
+                val hinge by remember {
+                    androidx.window.layout.WindowInfoTracker.getOrCreate(this@MainActivity)
+                        .windowLayoutInfo(this@MainActivity)
+                        .map { info ->
+                            info.displayFeatures.filterIsInstance<androidx.window.layout.FoldingFeature>()
+                                .firstOrNull { it.isSeparating && it.orientation == androidx.window.layout.FoldingFeature.Orientation.VERTICAL }
+                                ?.bounds?.let { it.left.toFloat()..maxOf(it.left + 1, it.right).toFloat() }
+                        }
+                }.collectAsState(initial = null)
                 PadScreen(
                     layout = layout,
+                    hinge = hinge,
                     player = player,
                     padName = if (wifiUp) padName else "",
                     padOff = wifiUp && padOff,

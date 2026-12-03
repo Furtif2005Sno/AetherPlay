@@ -4,6 +4,24 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.2
+
+Nouvelle manette téléphone.
+
+- Nouveau design, le même sur Android, iPhone et la manette web : boutons en verre aux couleurs de la console, symboles PlayStation bien centrés, fond sombre avec un halo de la couleur de la console.
+- S'adapte à tous les écrans : téléphone, tablette, iPad, Samsung Fold, Surface Duo. Les commandes restent sous les pouces et à taille de doigt, la charnière d'un pliable est évitée, et l'écran DS / Wii U prend toute la place libre au milieu.
+- Barre du haut plus lisible : numéro de joueur, nom du jeu et gros boutons Quitter, Fond, Personnaliser.
+
+Mises à jour.
+
+- Nouvelle fenêtre de mise à jour et de nouveautés : plus de textes qui se chevauchent, notes en liste lisible, version affichée, barre de téléchargement avec le pourcentage.
+- Fini les deux AetherPlay ouverts après une mise à jour (Linux, Mac) et le message « moteur arrêté » pendant l'installation sur Windows : AetherPlay se ferme proprement, s'installe et se rouvre tout seul.
+- AetherPlay ne s'ouvre plus deux fois : le relancer ramène la fenêtre déjà ouverte.
+
+Interface.
+
+- Le fondu sous la barre du haut ne touche plus les titres (« Continuer à jouer »…).
+
 ## 1.0.1
 
 Corrections.
