@@ -12,10 +12,14 @@ Règles :
 ## Identité visuelle (v1)
 
 Fichiers dans `docs/brand/` :
-- `aetherplay-logo.svg` : le nouveau logo (vectorisation Adobe, fond retiré, coordonnées allégées : 69 Ko)
-- `aetherplay-logo-trace.svg` : variante plus légère (11 Ko, sans l'ombre de l'anneau), pour les petites tailles
-- `aetherplay-logo-1024.png` : PNG transparent 1024 px
-- `icons/` : `icon.ico` (Windows), `icon.icns` (macOS), PNG toutes tailles, icônes Android et iOS (générés par `tauri icon`)
+- `aetherplay-logo.svg` : le logo (décembre 2026) : manette blanche traversée par l'anneau violet → orange, sur tuile noire
+- `aetherplay-logo-small.svg` : version simplifiée pour 32 px et moins (manette plus grande, anneau épais, un seul bouton)
+- `aetherplay-mark.svg` : le symbole seul, sans tuile (en-tête de l'appli, apps mobiles), pour fond sombre
+- `aetherplay-mark-cutout.svg` : le symbole avec de vrais trous (croix, boutons, passage de l'anneau), pour n'importe quel fond
+- `aetherplay-icon-square.svg` : carré plein (icône iOS, le système arrondit les coins)
+- `aetherplay-logo-1024.png` : PNG 1024 px
+- `icons/` : `icon.ico` (Windows : 16-32 px en version simplifiée, 48 px et plus en complet), `icon.icns` (macOS), PNG toutes tailles, icônes Android et iOS (générés par `tauri icon`)
+- `steam/` : artworks pour Steam / SteamGridDB (capsule 600×900, capsule large 920×430, hero 1920×620, logo transparent, icône)
 - `aetherplay-wordmark.svg` : logo + « Aether » blanc + « Play » en dégradé violet → orange
 
 Thème : mélange du violet de RomM et de l'orange d'OrionIT, couleurs prises sur le logo :

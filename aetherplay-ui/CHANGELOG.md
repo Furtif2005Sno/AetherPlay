@@ -4,6 +4,14 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.5
+
+Nouveau logo.
+
+- Logo redessiné, plus simple et dans le style de l'appli : une manette blanche traversée par l'anneau violet → orange. Une version simplifiée reste lisible en petit (barre des tâches, menu Démarrer).
+- Windows : l'icône du bureau et du menu Démarrer se met à jour après l'installation (Windows gardait l'ancienne).
+- Artworks pour Steam (capsules, hero, logo, icône), aussi disponibles sur SteamGridDB.
+
 ## 1.0.4
 
 Corrections.

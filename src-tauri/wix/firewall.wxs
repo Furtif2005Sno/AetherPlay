@@ -6,6 +6,10 @@
   - TCP 47820: AetherPlay's link with the phone (phone.rs);
   - UDP 5353: mDNS, so the phone finds AetherPlay by itself.
   Added at install (after removing any older copy), removed at uninstall.
+
+  Also refreshes the user's icon cache at the end of the install: after an
+  update with a new logo, Windows kept showing the old icon on the desktop
+  and Start menu shortcuts.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
@@ -24,11 +28,15 @@
     <CustomAction Id="AetherPlayFirewallAddMdns" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="ignore"
       ExeCommand="&quot;[System64Folder]netsh.exe&quot; advfirewall firewall add rule name=&quot;AetherPlay decouverte&quot; dir=in action=allow protocol=UDP localport=5353 profile=any" />
 
+    <CustomAction Id="AetherPlayRefreshIcons" Directory="INSTALLDIR" Execute="immediate" Impersonate="yes" Return="asyncNoWait"
+      ExeCommand="&quot;[System64Folder]ie4uinit.exe&quot; -show" />
+
     <InstallExecuteSequence>
       <Custom Action="AetherPlayFirewallClean" Before="InstallFinalize" />
       <Custom Action="AetherPlayFirewallCleanMdns" After="AetherPlayFirewallClean" />
       <Custom Action="AetherPlayFirewallAdd" After="AetherPlayFirewallCleanMdns">NOT (REMOVE="ALL")</Custom>
       <Custom Action="AetherPlayFirewallAddMdns" After="AetherPlayFirewallAdd">NOT (REMOVE="ALL")</Custom>
+      <Custom Action="AetherPlayRefreshIcons" After="InstallFinalize">NOT (REMOVE="ALL")</Custom>
     </InstallExecuteSequence>
   </Fragment>
 </Wix>
