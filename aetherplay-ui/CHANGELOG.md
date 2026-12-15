@@ -4,6 +4,15 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.6
+
+Commandes, menu en jeu et filtres.
+
+- Commandes : un schéma de manette montre ce que fait chaque bouton dans le jeu, pendant sa préparation et dans « Commandes » sur la page du jeu (pour les consoles dont AetherPlay connaît les touches).
+- Menu en jeu (option, dans Réglages) : maintenir Select + Start 1 seconde met le jeu en pause et affiche un menu par-dessus l'émulateur : reprendre, sauvegarde rapide, charger, quitter, avec les commandes du jeu.
+- Filtres : X sur la page d'une console ouvre un panneau pour filtrer les jeux (sur cet appareil, favoris, genre, joueurs, région, langue, statut) et les trier.
+- Wii (option) : dans Dolphin, chaque manette devient une Wiimote avec Nunchuk, pointeur au stick droit, secouer avec RB ; une manette avec gyroscope bouge aussi la Wiimote.
+
 ## 1.0.5
 
 Nouveau logo.
