@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { RetroBar } from "retro.slint";
 import { DlItem, DlTrack, LaunchTrack } from "downloads.slint";
-import { Tile, KbKey, Hint, Background, FrostBar, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
+import { Pane, Tile, KbKey, Hint, Background, FrostBar, PlatformTile, CoverCard, HintBar, Glyph, BatteryIcon, PadIcon, LinkIcon, FullscreenIcon, GearIcon, BellIcon, Toast, ToastView, Morph } from "parts.slint";
 import { SRow, SettingsView, Picker } from "settings.slint";
 import { NotesDialog, NoteLine } from "notes.slint";
 import { NotifRow, NotifMenu } from "notifs.slint";
@@ -47,10 +47,9 @@ component Row inherits Rectangle {
         SectionTitle { text: root.title; opacity: root.active ? 1 : 0.75; vertical-alignment: center; }
         if root.extra != "": Text { text: root.extra; color: Theme.text-muted; font-size: 13px; vertical-alignment: center; }
     }
-    Flickable {
+    Pane {
         y: 44px;
         height: parent.height - 44px;
-        interactive: false;
         content-width: root.items.length * root.cell + 112px;
         // Scroll decided in Rust: it only moves when the focus would leave
         // the screen, so a resting mouse never makes it jump.
@@ -216,6 +215,11 @@ export component AppWindow inherits Window {
     out property <int> game-cols: max(1, floor((self.width - 112px) / 166px));
     out property <int> game-rows-visible: max(1, floor((self.height - 300px) / 270px));
     out property <length> settings-view-height: self.height - 80px - 92px - 250px;
+    // The window changed size: Rust picks again which tiles exist (the game
+    // grid only holds the rows on screen) and the scroll limits.
+    callback resized();
+    changed width => { root.resized(); }
+    changed height => { root.resized(); }
 
     callback key(string) -> bool;
     callback tab-clicked(int);
@@ -296,8 +300,7 @@ export component AppWindow inherits Window {
         }
 
         // Home
-        if root.screen == 0: Flickable {
-            interactive: false;
+        if root.screen == 0: Pane {
             content-height: 80px + 326px + 256px + 326px + 60px;
             // Scroll only as much as needed to show the focused row whole.
             // Scroll decided in Rust (follows the controller/keyboard only;
@@ -340,8 +343,7 @@ export component AppWindow inherits Window {
         }
 
         // Platforms grid (a few dozen tiles: no virtualization needed)
-        if root.screen == 1: Flickable {
-            interactive: false;
+        if root.screen == 1: Pane {
             property <int> rows: ceil(root.platform-grid.length / root.plat-cols);
             property <int> frow: floor(root.platform-focus / root.plat-cols);
             content-height: 80px + 60px + self.rows * 196px + 40px;
@@ -411,10 +413,9 @@ export component AppWindow inherits Window {
                 }
                 fta := TouchArea { mouse-cursor: pointer; clicked => { root.flt-open-clicked(); } }
             }
-            Flickable {
+            Pane {
                 y: 84px;
                 height: parent.height - 84px;
-                interactive: false;
                 property <int> rows: ceil(root.games-total / root.game-cols);
                 property <int> frow: floor(root.games-focus / root.game-cols);
                 content-height: self.rows * 270px + 40px;

@@ -1851,6 +1851,9 @@ fn main() -> Result<(), slint::PlatformError> {
     pause_win.on_key(move |t| with(Box::new(move |app| app.ig_key(&t))));
     ui.on_flt_clicked(move |i| with(Box::new(move |app| app.filters_clicked(i as usize))));
     ui.on_flt_open_clicked(move || with(Box::new(move |app| app.filters_open())));
+    // A new window size: other columns, other rows on screen (the game grid
+    // only holds those), other scroll limits. The focus is followed again.
+    ui.on_resized(|| post(|app| app.followed = [-1; 7]));
     ui.on_flt_close(move || with(Box::new(move |app| app.flt.open = false)));
     ui.on_controls_close(move || with(Box::new(move |app| app.controls_close())));
     ui.on_launch_open(move || with(Box::new(move |app| {

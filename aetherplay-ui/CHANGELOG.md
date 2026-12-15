@@ -4,6 +4,13 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.7
+
+Correction.
+
+- Les jeux d'une console s'affichent tous en défilant : à la molette (et ensuite à la manette), une partie de la grille restait vide, sans jaquettes, sur les consoles avec beaucoup de jeux.
+- La grille se recalcule quand la fenêtre change de taille.
+
 ## 1.0.6
 
 Commandes, menu en jeu et filtres.

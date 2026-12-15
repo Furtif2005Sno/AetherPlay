@@ -43,6 +43,25 @@ export struct Hint {
 
 // Animated GPU background: slow violet/orange light blobs over the navy of
 // the logo (switched off with the "effects" setting).
+// A clipped area scrolled only by Rust (controller, keyboard and the mouse
+// wheel all go through it). A Slint Flickable scrolls by itself on the wheel,
+// even with `interactive: false`; Rust then no longer knew what was on screen
+// and the game grid only held the rows of its old position.
+export component Pane inherits Rectangle {
+    in property <length> content-x;
+    in property <length> content-y;
+    in property <length> content-width: self.width;
+    in property <length> content-height: self.height;
+    clip: true;
+    Rectangle {
+        x: root.content-x;
+        y: root.content-y;
+        width: root.content-width;
+        height: root.content-height;
+        @children
+    }
+}
+
 export component Background inherits Rectangle {
     // Cover of the focused game, pre-blurred in Rust, cross-faded between two
     // layers like RomM, with a very slow drift (zoom + pan).
