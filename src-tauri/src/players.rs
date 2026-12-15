@@ -201,6 +201,79 @@ pub fn dolphin(save_dir: &Path, pads: &[Pad]) -> Result<Vec<String>, String> {
     Ok(changed)
 }
 
+/// Emulated Wii Remote + Nunchuk on an Xbox-style pad (Wii games, option
+/// "Wiimote automatique"). The pointer follows the right stick; a pad with a
+/// gyroscope also gives the remote its motion (tilt, swing).
+const WII_BINDINGS: [(&str, &str); 24] = [
+    ("Buttons/A", "`Button S`"), ("Buttons/B", "`Trigger R` | `Button E`"),
+    ("Buttons/1", "`Button W`"), ("Buttons/2", "`Button N`"),
+    ("Buttons/-", "`Back`"), ("Buttons/+", "`Start`"), ("Buttons/Home", "`Guide`"),
+    ("D-Pad/Up", "`Pad N`"), ("D-Pad/Down", "`Pad S`"), ("D-Pad/Left", "`Pad W`"), ("D-Pad/Right", "`Pad E`"),
+    ("IR/Up", "`Right Y+`"), ("IR/Down", "`Right Y-`"), ("IR/Left", "`Right X-`"), ("IR/Right", "`Right X+`"),
+    ("Shake/X", "`Shoulder R`"), ("Shake/Y", "`Shoulder R`"), ("Shake/Z", "`Shoulder R`"),
+    ("Nunchuk/Buttons/C", "`Shoulder L`"), ("Nunchuk/Buttons/Z", "`Trigger L`"),
+    ("Nunchuk/Stick/Up", "`Left Y+`"), ("Nunchuk/Stick/Down", "`Left Y-`"),
+    ("Nunchuk/Stick/Left", "`Left X-`"), ("Nunchuk/Stick/Right", "`Left X+`"),
+];
+
+const WII_MOTION: [(&str, &str); 12] = [
+    ("IMUAccelerometer/Up", "Accel Up"), ("IMUAccelerometer/Down", "Accel Down"),
+    ("IMUAccelerometer/Left", "Accel Left"), ("IMUAccelerometer/Right", "Accel Right"),
+    ("IMUAccelerometer/Forward", "Accel Forward"), ("IMUAccelerometer/Backward", "Accel Backward"),
+    ("IMUGyroscope/Pitch Up", "Gyro Pitch Up"), ("IMUGyroscope/Pitch Down", "Gyro Pitch Down"),
+    ("IMUGyroscope/Roll Left", "Gyro Roll Left"), ("IMUGyroscope/Roll Right", "Gyro Roll Right"),
+    ("IMUGyroscope/Yaw Left", "Gyro Yaw Left"), ("IMUGyroscope/Yaw Right", "Gyro Yaw Right"),
+];
+
+/// Wii Remotes 1-4 (`Config/WiimoteNew.ini`): one emulated remote with a
+/// Nunchuk per controller. The user's own file is kept once, next to it
+/// (`WiimoteNew.ini.avant-aetherplay`), before the first change.
+pub fn wiimotes(save_dir: &Path, pads: &[Pad]) -> Result<Vec<String>, String> {
+    let user = save_dir.parent().unwrap_or(save_dir);
+    let mut config = user.join("Config");
+    if !config.is_dir() {
+        config = xdg_dolphin_config(user).unwrap_or(config);
+    }
+    let ini = config.join("WiimoteNew.ini");
+    let mut lines = read_lines(&ini).unwrap_or_default();
+    let devices = dolphin_devices(pads);
+    let mut changed = Vec::new();
+    for (i, device) in devices.iter().take(4).enumerate() {
+        let section = format!("Wiimote{}", i + 1);
+        let current = section_bounds(&lines, &section).map(|(s, e)| lines[s + 1..e].to_vec()).unwrap_or_default();
+        let ours = value_of(&current, "Device") == Some(device.as_str())
+            && value_of(&current, "Shake/X") == Some("`Shoulder R`")
+            && (value_of(&current, "IMUGyroscope/Yaw Left").is_some() == pads[i].has_gyro());
+        if ours {
+            continue;
+        }
+        edit_section(&mut lines, &section, |_| {
+            let mut body = vec![format!("Device = {device}"), "Source = 1".into(), "Extension = Nunchuk".into()];
+            for (key, input) in WII_BINDINGS {
+                body.push(format!("{key} = {input}"));
+            }
+            // The stick aims; the gyroscope (if any) only moves the remote.
+            body.push("IMUIR/Enabled = False".into());
+            if pads[i].has_gyro() {
+                for (key, input) in WII_MOTION {
+                    body.push(format!("{key} = `{input}`"));
+                }
+            }
+            body
+        });
+        changed.push(format!("Wiimote {} {}", i + 1, pads[i].name));
+    }
+    if changed.is_empty() {
+        return Ok(changed);
+    }
+    let backup = config.join("WiimoteNew.ini.avant-aetherplay");
+    if ini.exists() && !backup.exists() {
+        std::fs::copy(&ini, &backup).map_err(|e| e.to_string())?;
+    }
+    write_lines(&ini, &lines)?;
+    Ok(changed)
+}
+
 // ---------------------------------------------------------------- RetroArch
 
 /// RetroArch assigns controllers to players by itself, but does not know the
@@ -399,6 +472,27 @@ mod tests {
         let core = std::fs::read_to_string(root.join("Config/Dolphin.ini")).unwrap();
         assert!(core.contains("SIDevice0 = 6") && core.contains("SIDevice1 = 6"));
         assert!(dolphin(&gc, &pads).unwrap().is_empty());
+    }
+
+    #[test]
+    fn wii_remotes_with_nunchuk_per_player() {
+        let root = tmp("wii");
+        std::fs::create_dir_all(root.join("Config")).unwrap();
+        let ini = root.join("Config/WiimoteNew.ini");
+        std::fs::write(&ini, "[Wiimote1]\nDevice = DInput/0/Keyboard Mouse\nButtons/A = `Click 0`\n[BalanceBoard]\nDevice = DInput/0/Keyboard Mouse\n").unwrap();
+        let wii = root.join("Wii");
+        let pads = [Pad::test("Xbox Controller"), Pad::test("Xbox Controller")];
+        assert_eq!(wiimotes(&wii, &pads).unwrap().len(), 2);
+        let out = std::fs::read_to_string(&ini).unwrap();
+        assert!(out.contains("[Wiimote1]\nDevice = SDL/0/Xbox Controller\nSource = 1\nExtension = Nunchuk\nButtons/A = `Button S`"));
+        assert!(out.contains("[Wiimote2]\nDevice = SDL/1/Xbox Controller"));
+        assert!(out.contains("IR/Right = `Right X+`") && out.contains("Shake/Z = `Shoulder R`"));
+        assert!(!out.contains("Click 0") && !out.contains("Gyro Yaw Left"));
+        assert!(out.contains("[BalanceBoard]\nDevice = DInput/0/Keyboard Mouse"));
+        // The user's file is kept once.
+        let kept = std::fs::read_to_string(root.join("Config/WiimoteNew.ini.avant-aetherplay")).unwrap();
+        assert!(kept.contains("Click 0"));
+        assert!(wiimotes(&wii, &pads).unwrap().is_empty());
     }
 
     #[test]

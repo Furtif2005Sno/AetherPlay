@@ -1,0 +1,35 @@
+// In-game menu window: borderless, transparent, always on top, placed over
+// the paused game's picture (which stays visible, dimmed, behind it).
+import { ControlsView, IngameMenu } from "controls.slint";
+
+export component PauseWindow inherits Window {
+    title: "AetherPlay · Pause";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <bool> show;
+    in property <string> game-title;
+    in property <[string]> items;
+    in property <int> fidx;
+    in property <bool> has-map;
+    in property <ControlsView> map;
+    callback clicked(int);
+    callback hovered(int);
+    callback key(string);
+    forward-focus: fs;
+    fs := FocusScope {
+        key-pressed(e) => { root.key(e.text); accept }
+    }
+    IngameMenu {
+        width: root.width;
+        height: root.height;
+        show: root.show;
+        title: root.game-title;
+        items: root.items;
+        fidx: root.fidx;
+        has-map: root.has-map;
+        map: root.map;
+        clicked(i) => { root.clicked(i); }
+        hovered(i) => { root.hovered(i); }
+    }
+}

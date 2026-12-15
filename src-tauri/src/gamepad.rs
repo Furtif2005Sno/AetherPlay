@@ -48,6 +48,7 @@ pub fn quit_game() {
     kill_running();
 }
 const HOLD: Duration = Duration::from_millis(1500);
+const MENU_HOLD: Duration = Duration::from_millis(1000);
 
 pub fn set_running(pid: Option<u32>) {
     *RUNNING.lock().expect("running lock") = pid;
@@ -86,6 +87,10 @@ fn power_of(g: &Gamepad) -> Power {
 
 pub fn connected_pads() -> Vec<String> {
     SEEN.lock().expect("seen lock").clone()
+}
+
+pub fn running_pid() -> Option<u32> {
+    *RUNNING.lock().expect("running lock")
 }
 
 pub fn is_running() -> bool {
@@ -194,6 +199,7 @@ pub fn spawn_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let Ok(mut gilrs) = Gilrs::new() else { return };
         let mut held_since: Option<Instant> = None;
+        let mut menu_checked = false;
         let mut sent = PadState::default();
         let mut power_at: Option<Instant> = None;
         loop {
@@ -215,13 +221,30 @@ pub fn spawn_watcher(app: AppHandle) {
                 || gilrs.gamepads().any(|(_, g)| g.is_pressed(Button::Select) && g.is_pressed(Button::Start));
             match (combo, held_since) {
                 (true, None) => held_since = Some(Instant::now()),
+                // In-game menu (option): after 1 s, the game pauses.
+                (true, Some(t)) if t.elapsed() >= MENU_HOLD && !menu_checked => {
+                    menu_checked = true;
+                    let pid = *RUNNING.lock().expect("running lock");
+                    if let Some(pid) = pid
+                        && !crate::ingame::is_paused()
+                        && config::load(&app).ingame_menu
+                    {
+                        held_since = None;
+                        menu_checked = false;
+                        crate::ingame::open(&app, pid);
+                    }
+                }
                 (true, Some(t)) if t.elapsed() >= HOLD => {
                     held_since = None;
-                    if is_running() && config::load(&app).quit_combo {
+                    menu_checked = false;
+                    if is_running() && !crate::ingame::is_paused() && config::load(&app).quit_combo {
                         kill_running();
                     }
                 }
-                (false, _) => held_since = None,
+                (false, _) => {
+                    held_since = None;
+                    menu_checked = false;
+                }
                 _ => {}
             }
 

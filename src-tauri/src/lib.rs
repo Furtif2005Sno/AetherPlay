@@ -5,11 +5,13 @@ mod bt_phone;
 mod cache;
 mod config;
 mod controller;
+mod controls;
 mod dualscreen;
 mod emulators;
 mod engine;
 mod extras;
 mod gamepad;
+mod ingame;
 mod import;
 mod install;
 mod phone;
@@ -48,6 +50,8 @@ struct Settings {
     save_dirs: HashMap<String, String>,
     fullscreen: bool,
     quit_combo: bool,
+    ingame_menu: bool,
+    wii_auto: bool,
     web_pad: bool,
     app_fullscreen: bool,
     emu_europe_fr: bool,
@@ -70,6 +74,8 @@ fn get_settings(app: AppHandle) -> Settings {
         save_dirs: cfg.save_dirs,
         fullscreen: cfg.fullscreen,
         quit_combo: cfg.quit_combo,
+        wii_auto: cfg.wii_auto,
+        ingame_menu: cfg.ingame_menu,
         web_pad: cfg.web_pad,
         app_fullscreen: cfg.app_fullscreen,
         emu_europe_fr: cfg.emu_europe_fr,
@@ -1113,6 +1119,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             let overrides = cfg.player_overrides.clone();
             let virtual_pads = phone::virtual_count();
             let pad_order = cfg.pad_order.clone();
+            let wii = cfg.wii_auto && rom.platform_slug == "wii";
             let off = pads::off(&app);
             let ra_file = (cfg.retroarch_players && emu.id == "retroarch")
                 .then(|| app.path().app_local_data_dir().ok().map(|d| d.join("retroarch-players.cfg")))
@@ -1200,6 +1207,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
                     (_, Some(ini), _) => controller::apply(ini, &found.pads)?,
                     ("pcsx2", _, Some(dir)) => Some(players::pcsx2(dir, &found.pads)?.join(", ")),
                     ("duckstation", _, Some(dir)) => Some(players::duckstation(dir, &found.pads)?.join(", ")),
+                    ("dolphin", _, Some(dir)) if wii => Some(players::wiimotes(dir, &found.pads)?.join(", ")),
                     ("dolphin", _, Some(dir)) => Some(players::dolphin(dir, &found.pads)?.join(", ")),
                     ("retroarch", _, _) => {
                         players::retroarch(&exe_path, &found.phones)?;
@@ -1397,6 +1405,14 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             replaced = e;
             &replaced
         }
+        // In-game menu: "Quitter" closes Dolphin without its "stop the
+        // emulation?" question (for this run only, its settings are kept).
+        None if cfg.ingame_menu && emu.id == "dolphin" => {
+            let mut e = emu.clone();
+            e.args.insert(0, "--config=Dolphin.Interface.ConfirmStop=False".into());
+            replaced = e;
+            &replaced
+        }
         None => emu,
     };
     let mut child = emulators::command(
@@ -1435,6 +1451,12 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         })
         .map_err(|e| fail("launch-failed", e))?;
     gamepad::set_running(child.id());
+    ingame::set_game(Some(ingame::Game {
+        emulator: emu.id.clone(),
+        rom_id,
+        platform: rom.platform_slug.clone(),
+        title: rom.name.clone().unwrap_or_else(|| rom.fs_name.clone()),
+    }));
     // Released when the game ends (below), no longer when this returns.
     lock.0 = false;
     launch_state(&app, rom_id, json!({ "status": "running" }));
@@ -1506,6 +1528,7 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
     tauri::async_runtime::spawn(async move {
         let code = child.wait().await.ok().and_then(|s| s.code());
         gamepad::set_running(None);
+        ingame::game_ended(&app2);
         LAUNCHING.store(false, std::sync::atomic::Ordering::SeqCst);
         if dual {
             dualscreen::stop();
@@ -1634,6 +1657,8 @@ fn set_option(app: AppHandle, name: String, value: bool) -> Result<(), String> {
     match name.as_str() {
         "fullscreen" => cfg.fullscreen = value,
         "quit_combo" => cfg.quit_combo = value,
+        "wii_auto" => cfg.wii_auto = value,
+        "ingame_menu" => cfg.ingame_menu = value,
         "web_pad" => cfg.web_pad = value,
         "emu_europe_fr" => cfg.emu_europe_fr = value,
         "prefer_flatpak" => cfg.prefer_flatpak = value,
@@ -1877,6 +1902,21 @@ async fn netplay_users(app: AppHandle) -> Result<Vec<String>, String> {
 }
 
 /// Remote plays other users of the server offer right now.
+/// What the controller's buttons do in this game (its emulator, the game's
+/// own choice first): `{ emulator, items: [{ ctl, label }] }`, or None when
+/// AetherPlay does not know it for sure.
+pub(crate) fn controls_layout(app: AppHandle, rom_id: u64, platform: String) -> Option<Value> {
+    let cfg = config::load(&app);
+    let mut preferred = cfg.platform_emulators.clone();
+    if let Some(id) = cfg.games.get(&rom_id.to_string()).and_then(|g| g.emulator.clone()) {
+        preferred.insert(platform.clone(), id);
+    }
+    let (emu, _) = emulators::resolve(&platform, &cfg.emulator_paths, &preferred)?;
+    let items = controls::layout(&emu.id, emu.core(&platform), &platform, cfg.wii_auto)?;
+    let items: Vec<Value> = items.iter().map(|(c, l)| json!({ "ctl": c, "label": l })).collect();
+    Some(json!({ "emulator": emu.name, "items": items }))
+}
+
 /// Whether this console's emulator here can play remotely, and how
 /// (automatic, or a step in the emulator). None: no remote play.
 #[tauri::command]

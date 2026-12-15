@@ -206,6 +206,7 @@ impl App {
     /// When a game page opens: can its console play remotely here?
     pub fn game_opened(&mut self) {
         let Some(slug) = self.game.as_ref().map(|d| d.game.platform_slug.clone()) else { return };
+        self.controls_fetch();
         if self.soc.net_support.contains_key(&slug) || !self.engine_ok {
             return;
         }
@@ -263,7 +264,23 @@ impl App {
             if let Err(e) = r {
                 app.notify("Options du jeu", &e, 1);
             }
+            // Another emulator: other controls.
+            app.gp.controls.remove(&id);
+            app.controls_fetch();
             app.game_options_menu(focus);
+        });
+    }
+
+    /// The controls of the open game (its emulator), once per game.
+    pub fn controls_fetch(&mut self) {
+        let Some((id, slug)) = self.game.as_ref().map(|d| (d.game.id, d.game.platform_slug.clone())) else { return };
+        if self.gp.controls.contains_key(&id) || !self.engine_ok {
+            return;
+        }
+        call("controls_layout", json!({ "romId": id, "platform": slug }), move |app, r| {
+            app.gp.controls.insert(id, r.ok().filter(|v| !v.is_null()));
+            app.gp.rev += 1;
+            app.render();
         });
     }
 

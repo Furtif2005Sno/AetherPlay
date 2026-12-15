@@ -1,0 +1,249 @@
+// What each button does in the game, on an Xbox-style controller: the pad in
+// the middle, its controls on both sides (left: triggers, bumpers, left
+// stick, d-pad, Back; right: the rest). Shown while a game gets ready and
+// from "Commandes" on the game page; the layout comes from the engine
+// (controls.rs), only when known for sure.
+import { Theme } from "theme.slint";
+
+export struct CtlItem { key: string, label: string, tint: color }
+export struct ControlsView {
+    title: string,
+    emulator: string,
+    left: [CtlItem],
+    right: [CtlItem],
+    // Shown by itself during the launch (closes when the game starts).
+    auto: bool,
+}
+
+component Key inherits Rectangle {
+    in property <CtlItem> item;
+    width: max(34px, t.preferred-width + 16px);
+    height: 26px;
+    border-radius: 13px;
+    background: item.tint == transparent ? #ffffff1a : item.tint;
+    border-width: 1px;
+    border-color: #ffffff30;
+    t := Text {
+        text: root.item.key;
+        color: root.item.tint == transparent ? Theme.text : #0b0b14;
+        font-size: 12px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Row inherits HorizontalLayout {
+    in property <CtlItem> item;
+    in property <bool> right;
+    spacing: 10px;
+    alignment: right ? start : end;
+    height: 30px;
+    if !root.right: Text { text: root.item.label; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+    VerticalLayout { alignment: center; Key { item: root.item; } }
+    if root.right: Text { text: root.item.label; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+}
+
+// Plain Xbox-style controller, 300 x 200.
+component Pad inherits Rectangle {
+    width: 300px;
+    height: 200px;
+    Path {
+        width: 300px;
+        height: 200px;
+        viewbox-width: 300;
+        viewbox-height: 200;
+        fill: #ffffff12;
+        stroke: #ffffff45;
+        stroke-width: 2px;
+        commands: "M80 40 H220 C255 40 270 60 280 100 L292 150 C298 178 270 192 252 172 L222 140 H78 L48 172 C30 192 2 178 8 150 L20 100 C30 60 45 40 80 40 Z";
+    }
+    // Bumpers
+    Rectangle { x: 62px; y: 22px; width: 46px; height: 12px; border-radius: 6px; background: #ffffff18; border-width: 1px; border-color: #ffffff40; }
+    Rectangle { x: 192px; y: 22px; width: 46px; height: 12px; border-radius: 6px; background: #ffffff18; border-width: 1px; border-color: #ffffff40; }
+    // Sticks
+    Rectangle { x: 71px; y: 65px; width: 34px; height: 34px; border-radius: 17px; background: #ffffff14; border-width: 2px; border-color: #ffffff55; }
+    Rectangle { x: 165px; y: 105px; width: 34px; height: 34px; border-radius: 17px; background: #ffffff14; border-width: 2px; border-color: #ffffff55; }
+    // D-pad
+    Path {
+        x: 112px; y: 105px; width: 28px; height: 28px;
+        viewbox-width: 28; viewbox-height: 28;
+        fill: #ffffff30;
+        commands: "M10 0 H18 V10 H28 V18 H18 V28 H10 V18 H0 V10 H10 Z";
+    }
+    // Face buttons
+    Rectangle { x: 217px; y: 88px; width: 16px; height: 16px; border-radius: 8px; background: #5fbf4f; }
+    Rectangle { x: 233px; y: 72px; width: 16px; height: 16px; border-radius: 8px; background: #e24b4a; }
+    Rectangle { x: 201px; y: 72px; width: 16px; height: 16px; border-radius: 8px; background: #378add; }
+    Rectangle { x: 217px; y: 56px; width: 16px; height: 16px; border-radius: 8px; background: #ef9f27; }
+    // Back, Guide, Start
+    Rectangle { x: 127px; y: 75px; width: 10px; height: 10px; border-radius: 5px; background: #ffffff40; }
+    Rectangle { x: 163px; y: 75px; width: 10px; height: 10px; border-radius: 5px; background: #ffffff40; }
+    Rectangle { x: 143px; y: 55px; width: 14px; height: 14px; border-radius: 7px; background: #ffffff30; }
+}
+
+export component ControlsMap inherits HorizontalLayout {
+    in property <[CtlItem]> left;
+    in property <[CtlItem]> right;
+    spacing: 18px;
+    alignment: center;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        min-width: 200px;
+        for it in root.left: Row { item: it; right: false; }
+    }
+    VerticalLayout { alignment: center; Pad { } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        min-width: 200px;
+        for it in root.right: Row { item: it; right: true; }
+    }
+}
+
+// Full-window sheet: dimmed background, the map in a card. B or a click
+// outside closes it.
+export component ControlsSheet inherits Rectangle {
+    in property <ControlsView> view;
+    in property <bool> show;
+    callback close();
+    opacity: show ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    background: #07070fc8;
+    TouchArea { clicked => { root.close(); } }
+    card := Rectangle {
+        width: min(parent.width - 48px, 900px);
+        height: col.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.show ? 0 : 14px);
+        animate y { duration: 320ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.0); }
+        border-radius: 18px;
+        background: #0c0c16f2;
+        border-width: 1px;
+        border-color: #ffffff1c;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 24px;
+            spacing: 18px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Commandes"; color: Theme.text; font-size: 20px; font-weight: 800; vertical-alignment: center; }
+                Text {
+                    text: root.view.title + (root.view.emulator != "" ? "  ·  " + root.view.emulator : "");
+                    color: Theme.text-muted;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+            ControlsMap { left: root.view.left; right: root.view.right; }
+            Text {
+                text: root.view.auto ? "Se ferme quand le jeu démarre  ·  B pour fermer" : "B pour fermer";
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+// One choice of the in-game menu.
+component MenuPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    callback hovered();
+    min-width: t.preferred-width + 40px;
+    height: 46px;
+    border-radius: 23px;
+    background: on ? #ffffff : ta.has-hover ? #ffffff1c : #ffffff10;
+    border-width: on ? 3px : 1px;
+    border-color: on ? Theme.violet : #ffffff28;
+    transform-scale: on ? 1.05 : 1.0;
+    animate background, transform-scale { duration: 140ms; }
+    t := Text {
+        text: root.text;
+        color: root.on ? #0b0b14 : Theme.text;
+        font-size: 15px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => { if self.has-hover { root.hovered(); } }
+    }
+}
+
+// In-game menu (Select + Start held during a game, option "Menu en jeu"):
+// the game is paused; choices on top, the game's controls below. In a small
+// game window: choices in a column, no controller map.
+export component IngameMenu inherits Rectangle {
+    in property <bool> show;
+    in property <string> title;
+    in property <[string]> items;
+    in property <int> fidx;
+    in property <bool> has-map;
+    in property <ControlsView> map;
+    callback clicked(int);
+    callback hovered(int);
+    property <bool> compact: root.width < 860px || root.height < 520px;
+    opacity: show ? 1 : 0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: 180ms; easing: ease-out; }
+    background: #07070fb8;
+    TouchArea { }
+    card := Rectangle {
+        width: root.compact ? min(parent.width - 24px, 380px) : min(parent.width - 48px, 940px);
+        height: min(col.preferred-height, parent.height - 24px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + (root.show ? 0 : 14px);
+        animate y { duration: 280ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.0); }
+        border-radius: 20px;
+        background: #0c0c16f5;
+        border-width: 1px;
+        border-color: #ffffff1c;
+        clip: true;
+        col := VerticalLayout {
+            padding: root.compact ? 18px : 28px;
+            spacing: root.compact ? 12px : 20px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text { text: "Pause"; color: Theme.text; font-size: 24px; font-weight: 800; vertical-alignment: center; }
+                Text { text: root.title; color: Theme.text-muted; font-size: 15px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            if !root.compact: HorizontalLayout {
+                alignment: center;
+                spacing: 12px;
+                for it[i] in root.items: MenuPill {
+                    text: it;
+                    on: i == root.fidx;
+                    clicked => { root.clicked(i); }
+                    hovered => { root.hovered(i); }
+                }
+            }
+            if root.compact: VerticalLayout {
+                spacing: 8px;
+                for it[i] in root.items: MenuPill {
+                    text: it;
+                    on: i == root.fidx;
+                    clicked => { root.clicked(i); }
+                    hovered => { root.hovered(i); }
+                }
+            }
+            if root.has-map && !root.compact: Rectangle { height: 1px; background: #ffffff14; }
+            if root.has-map && !root.compact: ControlsMap { left: root.map.left; right: root.map.right; }
+            Text {
+                text: "Le jeu est en pause  ·  B pour reprendre";
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

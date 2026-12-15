@@ -381,16 +381,33 @@ impl Api {
             .0)
     }
 
-    pub async fn platform_page(&self, platform_id: u64, offset: usize, limit: usize) -> Result<(Vec<Game>, u64), String> {
-        self.roms(&[
+    /// A page of a console's games; `filters` (filters.rs) may sort and
+    /// filter them, by name otherwise.
+    pub async fn platform_page(
+        &self,
+        platform_id: u64,
+        offset: usize,
+        limit: usize,
+        filters: &[(&'static str, String)],
+    ) -> Result<(Vec<Game>, u64), String> {
+        let mut q = vec![
             ("platform_ids", platform_id.to_string()),
-            ("order_by", "name".into()),
-            ("order_dir", "asc".into()),
             ("limit", limit.to_string()),
             ("offset", offset.to_string()),
             ("with_total", "true".into()),
-        ])
-        .await
+        ];
+        if !filters.iter().any(|(k, _)| *k == "order_by") {
+            q.push(("order_by", "name".into()));
+            q.push(("order_dir", "asc".into()));
+        }
+        q.extend_from_slice(filters);
+        self.roms(&q).await
+    }
+
+    /// Values the filter lists offer for a console (genres, player counts,
+    /// regions, languages…).
+    pub async fn filter_values(&self, platform_id: u64) -> Result<Value, String> {
+        self.json("api/roms/filter-values", &[("platform_ids", platform_id.to_string())]).await
     }
 
     pub async fn search(&self, term: &str) -> Result<Vec<Game>, String> {

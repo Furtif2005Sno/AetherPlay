@@ -24,6 +24,14 @@ pub struct Config {
     /// Holding Select + Start on a controller quits the running game.
     #[serde(default = "default_true")]
     pub quit_combo: bool,
+    /// Select + Start (held 1 s) pauses the game and opens AetherPlay's
+    /// in-game menu instead of quitting at once.
+    #[serde(default)]
+    pub ingame_menu: bool,
+    /// Wii games: AetherPlay sets Dolphin's emulated Wii Remotes (pointer on
+    /// the right stick, shake on RB, Nunchuk, motion from a gyro pad).
+    #[serde(default)]
+    pub wii_auto: bool,
     /// Paired Android controllers: token -> phone name.
     #[serde(default)]
     pub phones: HashMap<String, String>,
@@ -115,6 +123,8 @@ impl Default for Config {
             save_dirs: HashMap::new(),
             fullscreen: false,
             quit_combo: true,
+            wii_auto: false,
+            ingame_menu: false,
             phones: HashMap::new(),
             dual_screen: Vec::new(),
             romm_device_id: None,

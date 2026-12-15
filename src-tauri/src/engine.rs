@@ -34,7 +34,7 @@ pub fn start(app: AppHandle) {
             let _ = tx.send(v.to_string());
         });
     }
-    for name in ["install-progress", "netplay", "server-status", "aep-update", "aep-update-progress", "rom-download"] {
+    for name in ["ingame-menu", "install-progress", "netplay", "server-status", "aep-update", "aep-update-progress", "rom-download"] {
         let tx = tx.clone();
         app.listen_any(name, move |e| {
             let data: Value = serde_json::from_str(e.payload()).unwrap_or(Value::Null);
@@ -235,6 +235,18 @@ async fn call(app: AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "netplay_users" => crate::netplay_users(app).await.and_then(val),
         "netplay_invites" => crate::netplay_invites(app).await.and_then(val),
         "netplay_support" => val(crate::netplay_support(app, s("platform"))),
+        "controls_layout" => val(crate::controls_layout(app, a["romId"].as_u64().unwrap_or(0), s("platform"))),
+        // Dev builds: opens the menu as Select + Start would (tests without a pad).
+        #[cfg(debug_assertions)]
+        "ingame_test_open" => {
+            let pid = crate::gamepad::running_pid().ok_or("aucun jeu en cours")?;
+            crate::ingame::open(&app, pid);
+            val(true)
+        }
+        "ingame" => {
+            let (app, what) = (app.clone(), s("action"));
+            tauri::async_runtime::spawn_blocking(move || crate::ingame::act(&app, &what)).await.map_err(|e| e.to_string())?.and_then(val)
+        }
         "pick_path" => val(crate::pick_path(app, a["directory"].as_bool().unwrap_or(false), s("title")).await),
         _ => Err(format!("commande inconnue : {name}")),
     }

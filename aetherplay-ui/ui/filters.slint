@@ -1,0 +1,94 @@
+// Filters panel of a console page (X opens it, B closes it, X inside clears
+// everything): slides in from the right over the game grid.
+import { Theme } from "theme.slint";
+
+export struct FRow { title: string, value: string, toggle: bool, on: bool }
+
+export component FilterPanel inherits Rectangle {
+    in property <bool> show;
+    in property <[FRow]> rows;
+    in property <int> fidx;
+    callback clicked(int);
+    callback close();
+    visible: self.opacity > 0.01;
+    opacity: show ? 1 : 0;
+    animate opacity { duration: 200ms; easing: ease-out; }
+    // Dims the grid; a click on it closes the panel.
+    Rectangle {
+        background: #07070f80;
+        TouchArea { clicked => { root.close(); } }
+    }
+    panel := Rectangle {
+        width: min(400px, root.width * 0.9);
+        height: root.height;
+        x: root.width - self.width + (root.show ? 0 : 40px);
+        animate x { duration: 280ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1.0); }
+        background: #0c0c16f2;
+        border-width: 1px;
+        border-color: #ffffff18;
+        TouchArea { }
+        VerticalLayout {
+            padding: 24px;
+            padding-top: 28px;
+            spacing: 6px;
+            alignment: start;
+            Text { text: "Filtres"; color: Theme.text; font-size: 22px; font-weight: 800; }
+            Rectangle { height: 10px; }
+            for r[i] in root.rows: Rectangle {
+                property <bool> f: i == root.fidx;
+                property <bool> last: i == root.rows.length - 1;
+                height: 52px;
+                border-radius: 12px;
+                background: f ? Theme.surface : ta.has-hover ? #ffffff10 : transparent;
+                border-width: f ? 2px : 0;
+                border-color: Theme.violet;
+                animate background { duration: 120ms; }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    Text {
+                        text: r.title;
+                        color: last ? Theme.text-muted : Theme.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        horizontal-alignment: last ? center : left;
+                    }
+                    if r.toggle: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 44px;
+                            height: 24px;
+                            border-radius: 12px;
+                            background: r.on ? Theme.brand : #ffffff24;
+                            Rectangle {
+                                x: r.on ? 22px : 2px;
+                                y: 2px;
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: white;
+                                animate x { duration: 150ms; }
+                            }
+                        }
+                    }
+                    if !r.toggle && !last: Text {
+                        text: r.value + "  ›";
+                        color: r.on ? Theme.orange : Theme.text-muted;
+                        font-size: 14px;
+                        font-weight: r.on ? 700 : 500;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        max-width: 190px;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clicked(i); }
+                }
+            }
+        }
+    }
+}

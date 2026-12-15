@@ -97,6 +97,13 @@ pub struct Pad {
     gyro: bool,
 }
 
+impl Pad {
+    /// The controller reports motion (gyroscope + accelerometer) to SDL.
+    pub fn has_gyro(&self) -> bool {
+        self.gyro
+    }
+}
+
 #[cfg(test)]
 impl Pad {
     /// A pad with no bindings, for tests of other modules.

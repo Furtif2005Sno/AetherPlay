@@ -10,8 +10,11 @@ import { NotesDialog, NoteLine } from "notes.slint";
 import { NotifRow, NotifMenu } from "notifs.slint";
 import { LoginView, SetupEmu } from "login.slint";
 import { GamePage, GameView, LaunchView, GChip, GGroup, GKV, GFile } from "game.slint";
+import { ControlsSheet, ControlsView, CtlItem, IngameMenu } from "controls.slint";
+import { PauseWindow } from "pause.slint";
+import { FilterPanel, FRow } from "filters.slint";
 
-export { Theme, SRow, NoteLine, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem }
+export { PauseWindow, FRow, Theme, SRow, NoteLine, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem, ControlsView, CtlItem }
 
 
 component SectionTitle inherits Text {
@@ -234,6 +237,16 @@ export component AppWindow inherits Window {
     callback set-section-clicked(int);
     callback set-row-clicked(int, int);
     callback set-row-hovered(int, int);
+    in property <bool> controls-show;
+    in property <ControlsView> controls-view;
+    callback controls-close();
+    in property <bool> flt-open;
+    in property <bool> flt-active;
+    in property <[FRow]> flt-rows;
+    in property <int> flt-focus;
+    callback flt-clicked(int);
+    callback flt-close();
+    callback flt-open-clicked();
     in property <bool> notes-open;
     in property <string> notes-title;
     in property <string> notes-intro;
@@ -374,6 +387,30 @@ export component AppWindow inherits Window {
                     Text { text: root.plat-sub; color: Theme.text-muted; font-size: 14px; }
                 }
             }
+            // Filters (X): the button lights up while some are set.
+            fb := Rectangle {
+                x: parent.width - self.width - 56px;
+                y: 22px;
+                width: fbr.preferred-width + 32px;
+                height: 38px;
+                border-radius: 19px;
+                background: root.flt-active ? #8833ef40 : fta.has-hover ? #ffffff1c : #ffffff10;
+                border-width: 1px;
+                border-color: root.flt-active ? Theme.violet : #ffffff28;
+                fbr := HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px; height: 20px; border-radius: 10px; background: #378add;
+                            Text { text: "X"; color: white; font-size: 11px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                    }
+                    Text { text: root.flt-active ? "Filtres actifs" : "Filtres"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                }
+                fta := TouchArea { mouse-cursor: pointer; clicked => { root.flt-open-clicked(); } }
+            }
             Flickable {
                 y: 84px;
                 height: parent.height - 84px;
@@ -394,7 +431,7 @@ export component AppWindow inherits Window {
             }
             if root.games-total == 0: Text {
                 x: 56px; y: 120px;
-                text: root.status == "" ? "Aucun jeu" : root.status;
+                text: root.status != "" ? root.status : root.flt-active ? "Aucun jeu ne correspond aux filtres  ·  X pour les changer" : "Aucun jeu";
                 color: Theme.text-muted; font-size: 15px;
             }
         }
@@ -787,6 +824,25 @@ export component AppWindow inherits Window {
         top: bell-box.absolute-position.y + bell-box.height / 2 + 17px;
         clicked(i) => { root.picker-clicked(i); }
         hovered(i) => { root.picker-hovered(i); }
+    }
+
+    if root.screen == 2: FilterPanel {
+        y: 80px;
+        width: root.width;
+        height: root.height - 80px;
+        show: root.flt-open;
+        rows: root.flt-rows;
+        fidx: root.flt-focus;
+        clicked(i) => { root.flt-clicked(i); }
+        close => { root.flt-close(); }
+    }
+
+    ControlsSheet {
+        width: root.width;
+        height: root.height;
+        view: root.controls-view;
+        show: root.controls-show;
+        close => { root.controls-close(); }
     }
 
     if root.picker-open: Picker {

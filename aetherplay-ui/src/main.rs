@@ -9,6 +9,8 @@ mod romm;
 mod settings;
 mod social;
 mod gamepage;
+mod filters;
+mod ingame;
 mod updates;
 mod downloads;
 mod login;
@@ -150,6 +152,10 @@ struct App {
     upd: updates::State,
     dl: downloads::State,
     login: login::State,
+    ig: ingame::State,
+    flt: filters::State,
+    /// The in-game menu's own window (over the game).
+    pause: PauseWindow,
 }
 
 struct Models {
@@ -166,6 +172,7 @@ struct Models {
     toasts: Rc<VecModel<ToastView>>,
     notes_buttons: Rc<VecModel<SharedString>>,
     notes_lines: Rc<VecModel<NoteLine>>,
+    filters: Rc<VecModel<FRow>>,
 }
 
 /// Replaces a model's rows, touching only those that changed (keeps the
@@ -291,7 +298,7 @@ impl App {
         rt().spawn(async move {
             // A spread of the library, not only the first letters.
             let offset = if p.count > 40 { (p.count as usize / 3).min(p.count as usize - 24) } else { 0 };
-            let res = api.platform_page(p.id, offset, 24).await;
+            let res = api.platform_page(p.id, offset, 24, &[]).await;
             post(move |app| {
                 let mut urls: Vec<String> = res.map(|(l, _)| l.into_iter().filter_map(|g| g.cover).collect()).unwrap_or_default();
                 // Simple shuffle (no extra crate): rotate by the platform id.
@@ -575,7 +582,12 @@ impl App {
         if let Some(p) = self.plat.clone() {
             let ui = &self.ui;
             ui.set_plat_title(p.name.clone().into());
-            ui.set_plat_sub(format!("{} jeux", self.games_total.max(p.count as usize)).into());
+            let sub = if self.flt.f.active() {
+                format!("{} jeux sur {}  ·  filtrés", self.games_total, p.count)
+            } else {
+                format!("{} jeux", self.games_total.max(p.count as usize))
+            };
+            ui.set_plat_sub(sub.into());
             let icon = self.icon(&p).unwrap_or_default();
             self.ui.set_plat_icon(icon);
         }
@@ -603,6 +615,9 @@ impl App {
             has_cover: cover.is_some(),
             cover: cover.unwrap_or_default(),
         });
+        self.render_controls();
+        self.render_ingame();
+        self.render_filters();
         ui.set_show_stats(self.stats);
         ui.set_scroll_home(self.scroll[6]);
         ui.set_scroll_cont(self.scroll[0]);
@@ -677,8 +692,13 @@ impl App {
                 Screen::Home if self.home_row == 1 => v.push(h("A", "Ouvrir")),
                 Screen::Home => v.push(h("A", "Voir le jeu")),
                 Screen::Platforms => v.push(h("A", "Ouvrir")),
+                Screen::Platform if self.flt.open => {
+                    v.push(h("A", "Choisir"));
+                    v.push(h("X", "Tout effacer"));
+                }
                 Screen::Platform => {
                     v.push(h("A", "Voir le jeu"));
+                    v.push(h("X", "Filtres"));
                     v.push(h("LT", "Page"));
                 }
                 Screen::Game => {
@@ -714,18 +734,39 @@ impl App {
             return;
         }
         let Some(api) = api() else { return };
+        // Filters (filters.rs): nothing can match, no request.
+        let Some(q) = self.flt.f.query(&self.dl.local) else {
+            self.games.clear();
+            self.games_total = 0;
+            self.status.clear();
+            return;
+        };
+        let want = self.flt.f.clone();
+        // "Sur cet appareil": RomM then ignores the console, so all the games
+        // here come in one page and only this console's are kept.
+        let local = want.local;
+        if local && page > 0 {
+            return;
+        }
         rt().spawn(async move {
-            let res = api.platform_page(p.id, page * PAGE, PAGE).await;
+            let res = if local {
+                api.platform_page(p.id, 0, 500, &q).await.map(|(l, _)| {
+                    let l: Vec<_> = l.into_iter().filter(|g| g.platform_slug == p.slug).collect();
+                    let n = l.len() as u64;
+                    (l, n)
+                })
+            } else {
+                api.platform_page(p.id, page * PAGE, PAGE, &q).await
+            };
             post(move |app| {
-                if app.plat.as_ref().map(|x| x.id) != Some(p.id) {
+                // Another console, or other filters since.
+                if app.plat.as_ref().map(|x| x.id) != Some(p.id) || app.flt.f != want {
                     return;
                 }
                 match res {
                     Ok((list, total)) => {
                         app.games_total = total as usize;
-                        if app.games.len() < app.games_total {
-                            app.games.resize(app.games_total, None);
-                        }
+                        app.games.resize(app.games_total, None);
                         for (k, g) in list.into_iter().enumerate() {
                             if let Some(slot) = app.games.get_mut(page * PAGE + k) {
                                 *slot = Some(g);
@@ -753,6 +794,7 @@ impl App {
         self.followed[4] = -1;
         self.pages_loading.clear();
         self.plat = Some(p);
+        self.filters_reset();
         self.load_page(0);
     }
 
@@ -923,6 +965,7 @@ impl App {
             seq: self.launch.seq + 1,
             ..Default::default()
         };
+        self.gp.controls_dismissed = 0;
         #[cfg(debug_assertions)]
         if let Ok(e) = std::env::var("AETHERPLAY_SIM_UI_LAUNCH") {
             self.sim_launch(e.parse().ok());
@@ -983,6 +1026,7 @@ impl App {
         match v["event"].as_str() {
             Some("install-progress") => self.install_progress(&v["data"]),
             Some("netplay") => self.netplay_event(&v["data"]),
+            Some("ingame-menu") => self.ingame_event(&v["data"]),
             Some("aep-update") => self.update_offer(&v["data"]),
             Some("aep-update-progress") => self.update_progress(&v["data"]),
             Some("rom-download") => self.dl_event(&v["data"]),
@@ -1129,6 +1173,10 @@ impl App {
             Action::B => sounds::Sound::Back,
             _ => sounds::Sound::Move,
         });
+        // The in-game menu (game paused) takes every button.
+        if self.ingame_action(a) {
+            return;
+        }
         if self.login.open {
             self.login_action(a);
             return;
@@ -1137,9 +1185,17 @@ impl App {
         if self.updates_action(a) {
             return;
         }
+        // The controls sheet takes every button (B / A close it).
+        if self.controls_action(a) {
+            return;
+        }
         // A settings choice list or a controller being moved takes every button.
         if self.set.picker.is_some() || (self.screen == Screen::Settings && self.zone == 1 && self.set.moving.is_some()) {
             self.settings_action(a);
+            return;
+        }
+        // The filters panel of a console page.
+        if self.filters_action(a) {
             return;
         }
         if a == Action::Start && self.screen != Screen::Settings && !(self.screen == Screen::Search && self.zone == 1 && self.search_part == 0) {
@@ -1285,6 +1341,7 @@ impl App {
                     Action::B => {
                         self.go_back();
                     }
+                    Action::X => self.filters_open(),
                     _ => {}
                 }
             }
@@ -1411,6 +1468,8 @@ impl App {
             Action::Lb
         } else if text == "q" || text == "a" {
             Action::Lb
+        } else if text == "x" {
+            Action::X
         } else if text == "e" {
             Action::Rb
         } else if k(Key::F3) {
@@ -1537,6 +1596,7 @@ fn main() -> Result<(), slint::PlatformError> {
     single_instance();
     settings::startup_scale();
     let ui = AppWindow::new()?;
+    let pause_win = PauseWindow::new()?;
     let models = Models {
         cont: Rc::new(VecModel::default()),
         plats_row: Rc::new(VecModel::default()),
@@ -1550,6 +1610,7 @@ fn main() -> Result<(), slint::PlatformError> {
         notif_rows: Rc::new(VecModel::default()),
         notes_buttons: Rc::new(VecModel::default()),
         notes_lines: Rc::new(VecModel::default()),
+        filters: Rc::new(VecModel::default()),
         toasts: Rc::new(VecModel::default()),
     };
     ui.set_continue_row(models.cont.clone().into());
@@ -1648,6 +1709,9 @@ fn main() -> Result<(), slint::PlatformError> {
         upd: updates::State::default(),
         dl: downloads::State::default(),
         login: login::State::default(),
+        ig: ingame::State::default(),
+        flt: filters::State::default(),
+        pause: pause_win.clone_strong(),
     };
     if romm::app_fullscreen() {
         ui.window().set_fullscreen(true);
@@ -1782,6 +1846,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_gp_item_clicked(move |i| with(Box::new(move |app| app.gp_item_clicked(i))));
     ui.on_gp_item_hovered(move |i| with(Box::new(move |app| app.gp_item_hovered(i))));
     ui.on_dl_open(move |id| with(Box::new(move |app| app.dl_open(id as u64))));
+    pause_win.on_clicked(move |i| with(Box::new(move |app| app.ig_choose(i as usize))));
+    pause_win.on_hovered(move |i| with(Box::new(move |app| app.ig.focus = i as usize)));
+    pause_win.on_key(move |t| with(Box::new(move |app| app.ig_key(&t))));
+    ui.on_flt_clicked(move |i| with(Box::new(move |app| app.filters_clicked(i as usize))));
+    ui.on_flt_open_clicked(move || with(Box::new(move |app| app.filters_open())));
+    ui.on_flt_close(move || with(Box::new(move |app| app.flt.open = false)));
+    ui.on_controls_close(move || with(Box::new(move |app| app.controls_close())));
     ui.on_launch_open(move || with(Box::new(move |app| {
         let id = app.launch.rom_id;
         if id > 0 {

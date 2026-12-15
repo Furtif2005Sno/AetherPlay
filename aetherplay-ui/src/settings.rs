@@ -42,6 +42,7 @@ pub enum Act {
     Lite,
     Retro,
     Sounds,
+    LaunchControls,
     Scale,
     Resolution,
     WebNext,
@@ -93,6 +94,7 @@ pub enum Pick {
     /// Game page, remote play, notifications (social.rs).
     Social(crate::social::SPick),
     Game(crate::gamepage::GPick),
+    Filter(crate::filters::FPick),
 }
 
 pub struct Picker {
@@ -125,6 +127,9 @@ pub struct Prefs {
     /// Soft menu sounds (off: silent, as before).
     #[serde(default)]
     pub nav_sounds: bool,
+    /// The controls of the game's console while it gets ready.
+    #[serde(default = "yes")]
+    pub launch_controls: bool,
     /// Zoom "Auto" gives on this machine (from the engine), for the start.
     #[serde(default = "one")]
     pub auto_scale: f64,
@@ -193,7 +198,7 @@ fn prefs_file() -> PathBuf {
 }
 
 pub fn load_prefs() -> Prefs {
-    std::fs::read(prefs_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Prefs { retro_bars: true, auto_scale: 1.0, ..Default::default() })
+    std::fs::read(prefs_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Prefs { retro_bars: true, launch_controls: true, auto_scale: 1.0, ..Default::default() })
 }
 
 pub fn save_prefs(p: &Prefs) {
@@ -573,6 +578,18 @@ impl App {
                     on("quit_combo"),
                     Act::Opt("quit_combo"),
                 ));
+                v.push(toggle(
+                    "Menu en jeu avec Select + Start",
+                    "Maintenir Select + Start 1 seconde met le jeu en pause et ouvre un menu : reprendre, sauvegarde rapide, charger, quitter, avec les commandes du jeu. Remplace la fermeture directe.",
+                    on("ingame_menu"),
+                    Act::Opt("ingame_menu"),
+                ));
+                v.push(toggle(
+                    "Afficher les commandes au lancement",
+                    "Pendant la préparation d'un jeu, un schéma de manette montre ce que fait chaque bouton dans ce jeu. Aussi dans « Commandes » sur la page du jeu.",
+                    s.prefs.launch_controls,
+                    Act::LaunchControls,
+                ));
                 v.push(sub("Commandes"));
                 for (b, what) in [
                     ("Croix / stick gauche", "se déplacer"),
@@ -583,7 +600,7 @@ impl App {
                     ("LT / RT", "page précédente / suivante"),
                     ("Start", "réglages"),
                     ("Select", "plein écran / fenêtré"),
-                    ("Select + Start (1,5 s)", "quitter le jeu"),
+                    ("Select + Start (1,5 s)", "quitter le jeu (ou menu en jeu, 1 s)"),
                 ] {
                     v.push(info(b, what.into()));
                 }
@@ -896,6 +913,14 @@ impl App {
             desc: "Une manette par joueur dans l'ordre ci-dessus, sans manette fantôme ni manettes fusionnées (pilote SDL, ton retroarch.cfg n'est pas modifié). Désactive pour laisser RetroArch choisir comme avant.".into(),
             on: s.settings["retroarch_players"].as_bool().unwrap_or(true),
             buttons: vec![(String::new(), Act::Opt("retroarch_players"))],
+            ..Default::default()
+        });
+        v.push(Row {
+            kind: 1,
+            title: "Wiimote automatique (jeux Wii)".into(),
+            desc: "Dans Dolphin, chaque manette devient une Wiimote avec Nunchuk : pointeur au stick droit, secouer avec RB, C et Z sur LB et LT. Une manette avec gyroscope (DualSense, Switch Pro…) bouge aussi la Wiimote. Ta config Wiimote est gardée une fois à côté (WiimoteNew.ini.avant-aetherplay).".into(),
+            on: s.settings["wii_auto"].as_bool().unwrap_or(false),
+            buttons: vec![(String::new(), Act::Opt("wii_auto"))],
             ..Default::default()
         });
         // Started from Steam on Linux (SteamOS game mode).
@@ -1237,6 +1262,10 @@ impl App {
                 let cur = self.set.settings[name].as_bool().unwrap_or(name == "web_pad" || name == "retroarch_players");
                 self.set.settings[name] = json!(!cur);
                 call("set_option", json!({ "name": name, "value": !cur }), reload);
+                // Wii controls depend on it.
+                if name == "wii_auto" {
+                    self.gp.controls.clear();
+                }
             }
             Act::AppFullscreen => {
                 self.toggle_fullscreen();
@@ -1255,6 +1284,10 @@ impl App {
                 self.set.prefs.retro_bars = !self.set.prefs.retro_bars;
                 save_prefs(&self.set.prefs);
                 self.apply_display();
+            }
+            Act::LaunchControls => {
+                self.set.prefs.launch_controls = !self.set.prefs.launch_controls;
+                save_prefs(&self.set.prefs);
             }
             Act::Sounds => {
                 self.set.prefs.nav_sounds = !self.set.prefs.nav_sounds;
@@ -1447,6 +1480,7 @@ impl App {
         let Some((_, choice)) = p.items.get(i.unwrap_or(p.focus)).cloned() else { return };
         match choice {
             Pick::Nothing => {}
+            Pick::Filter(f) => self.filter_pick(f),
             Pick::Scale(x) => call("set_ui_scale", json!({ "scale": x }), |app, r| {
                 if let Err(e) = r {
                     app.set.error = e;

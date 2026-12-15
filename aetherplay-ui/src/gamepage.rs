@@ -49,6 +49,13 @@ pub struct State {
     /// Bumped whenever the shown data changes (rebuilds the view).
     pub rev: u64,
     pub key: String,
+    /// Controls layout per game (None: not known for sure), from the engine.
+    pub controls: HashMap<u64, Option<Value>>,
+    /// "Commandes" opened by hand.
+    pub controls_open: bool,
+    /// Game whose launch-time controls were closed (B): not shown again
+    /// for that launch.
+    pub controls_dismissed: u64,
 }
 
 const STATUSES: [(&str, &str); 5] = [
@@ -67,7 +74,88 @@ fn score(v: i64) -> String {
     if v > 0 { format!("{v}/10") } else { "—".into() }
 }
 
+/// The controller map of a layout from the engine (`controls_layout`).
+pub fn controls_view(c: &Value, title: &str, auto: bool) -> ControlsView {
+    let item = |ctl: &str| -> Option<CtlItem> {
+        let label = c["items"].as_array()?.iter().find(|i| i["ctl"] == ctl)?["label"].as_str()?.to_string();
+        let plain = slint::Color::default();
+        let (key, tint) = match ctl {
+            "a" => ("A", slint::Color::from_rgb_u8(0x5f, 0xbf, 0x4f)),
+            "b" => ("B", slint::Color::from_rgb_u8(0xe2, 0x4b, 0x4a)),
+            "x" => ("X", slint::Color::from_rgb_u8(0x37, 0x8a, 0xdd)),
+            "y" => ("Y", slint::Color::from_rgb_u8(0xef, 0x9f, 0x27)),
+            "lb" => ("LB", plain),
+            "rb" => ("RB", plain),
+            "lt" => ("LT", plain),
+            "rt" => ("RT", plain),
+            "ls" => ("Stick G", plain),
+            "rs" => ("Stick D", plain),
+            "l3" => ("Clic G", plain),
+            "r3" => ("Clic D", plain),
+            "dpad" => ("Croix", plain),
+            "back" => ("Back", plain),
+            _ => ("Start", plain),
+        };
+        Some(CtlItem { key: key.into(), label: label.into(), tint: tint.into() })
+    };
+    let side = |keys: &[&str]| ModelRc::new(VecModel::from(keys.iter().filter_map(|k| item(k)).collect::<Vec<_>>()));
+    ControlsView {
+        title: title.into(),
+        emulator: c["emulator"].as_str().unwrap_or_default().into(),
+        left: side(&["lt", "lb", "ls", "l3", "dpad", "back"]),
+        right: side(&["rt", "rb", "y", "x", "b", "a", "rs", "r3", "start"]),
+        auto,
+    }
+}
+
 impl App {
+    /// The open game's controls are known.
+    pub fn has_controls(&self) -> bool {
+        self.game.as_ref().and_then(|d| self.gp.controls.get(&d.game.id)).is_some_and(|c| c.is_some())
+    }
+
+    /// Controls shown by themselves: the launching game is on screen and
+    /// still getting ready.
+    fn controls_auto(&self) -> Option<u64> {
+        let l = &self.launch;
+        let here = self.screen == Screen::Game && self.game.as_ref().is_some_and(|d| d.game.id == l.rom_id);
+        let ready = l.active && !l.running && !l.exited && l.error.is_empty();
+        (self.set.prefs.launch_controls && here && ready && self.gp.controls_dismissed != l.rom_id && self.has_controls())
+            .then_some(l.rom_id)
+    }
+
+    pub fn controls_visible(&self) -> bool {
+        (self.gp.controls_open && self.has_controls()) || self.controls_auto().is_some()
+    }
+
+    pub fn controls_close(&mut self) {
+        if let Some(id) = self.controls_auto() {
+            self.gp.controls_dismissed = id;
+        }
+        self.gp.controls_open = false;
+        self.render_controls();
+    }
+
+    /// Controller / keyboard while the controls are shown: B or A closes.
+    pub fn controls_action(&mut self, a: Action) -> bool {
+        if !self.controls_visible() {
+            return false;
+        }
+        if matches!(a, Action::B | Action::A | Action::Start) {
+            self.controls_close();
+        }
+        true
+    }
+
+    pub fn render_controls(&self) {
+        let show = self.controls_visible();
+        self.ui.set_controls_show(show);
+        let Some(d) = self.game.as_ref() else { return };
+        let Some(Some(c)) = self.gp.controls.get(&d.game.id) else { return };
+        let view = controls_view(c, &d.game.name, self.controls_auto().is_some() && !self.gp.controls_open);
+        self.ui.set_controls_view(view);
+    }
+
     fn gp_list(&self, src: Src) -> Vec<Option<Game>> {
         match src {
             Src::None => vec![],
@@ -130,7 +218,7 @@ impl App {
     fn row_len(&self, row: i32) -> i32 {
         match row {
             0 => 7,
-            1 => 1 + self.gp_remote() as i32,
+            1 => 1 + self.gp_remote() as i32 + self.has_controls() as i32,
             _ => 1,
         }
     }
@@ -398,7 +486,11 @@ impl App {
                 self.open_picker(if rating { "Note" } else { "Difficulté" }, items, cur.clamp(0, 10) as usize);
             }
             (1, 0) if self.gp_remote() => self.remote_menu(),
-            (1, _) => self.game_options(),
+            (1, i) if i == self.gp_remote() as i32 => self.game_options(),
+            (1, _) => {
+                self.gp.controls_open = true;
+                self.render_controls();
+            }
             _ => {}
         }
     }
@@ -502,8 +594,9 @@ impl App {
         let icon = plat.as_ref().and_then(|p| self.icon(p));
         let (prev, next) = (self.gp_neighbor(-1).is_some(), self.gp_neighbor(1).is_some());
         let remote = self.gp_remote();
+        let has_controls = self.has_controls();
         let loaded_shots = shots.iter().filter(|s| s.is_some()).count();
-        let key = format!("{}:{}:{}:{}:{}:{}{}{}", game.id, self.gp.rev, extra.loaded, cover.is_some(), loaded_shots, icon.is_some() as u8, prev as u8, next as u8 + 2 * remote as u8);
+        let key = format!("{}:{}:{}:{}:{}:{}{}{}", game.id, self.gp.rev, extra.loaded, cover.is_some(), loaded_shots, icon.is_some() as u8, prev as u8, next as u8 + 2 * remote as u8 + 4 * has_controls as u8);
         if key == self.gp.key {
             return;
         }
@@ -546,6 +639,7 @@ impl App {
             has_prev: prev,
             has_next: next,
             remote,
+            has_controls,
             has_cover: cover.is_some(),
             cover: cover.unwrap_or_default(),
         };
