@@ -427,7 +427,7 @@ impl App {
                 let cols = self.ui.get_game_cols().max(1) as usize;
                 let rows = self.games_total.div_ceil(cols);
                 let view = h - 80.0 - 84.0;
-                (16.0 + (i / cols) as f32 * GAME_ROW, 262.0, view, 56.0 + rows as f32 * GAME_ROW - view, 24.0)
+                (16.0 + (i / cols) as f32 * GAME_ROW, 262.0, view, 40.0 + rows as f32 * GAME_ROW - view, 24.0)
             }
             6 => {
                 // Home rows: heights 326 / 256 / 326.
@@ -463,6 +463,13 @@ impl App {
             self.followed[area] = f as i64;
             let (start, len, view, max, margin) = self.span(area, f);
             self.scroll[area] = keep_visible(self.scroll[area], start, len, view, max, margin);
+        }
+        // Lists change size (a filter, a refresh, a bigger window) without the
+        // focus moving: keep every scroll inside its content, as the old
+        // Flickables did on their own.
+        for area in 0..7 {
+            let (_, _, _, max, _) = self.span(area, 0);
+            self.scroll[area] = self.scroll[area].clamp(0.0, max.max(0.0));
         }
     }
 

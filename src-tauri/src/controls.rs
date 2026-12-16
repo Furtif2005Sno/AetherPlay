@@ -32,7 +32,7 @@ const MASTER_SYSTEM: Layout = &[("a", "1"), ("b", "2"), ("dpad", "Croix"), ("sta
 const PC_ENGINE: Layout = &[("a", "II"), ("b", "I"), ("dpad", "Croix"), ("back", "Select"), ("start", "Run")];
 const ATARI_2600: Layout = &[("a", "Tir"), ("dpad", "Joystick"), ("back", "Select"), ("start", "Reset")];
 const N64: Layout = &[
-    ("a", "A"), ("x", "B"), ("lt", "Z"), ("lb", "L"), ("rb", "R"),
+    ("a", "A"), ("x", "B"), ("lt", "Z"), ("lb", "L"), ("rb", "R"), ("rt", "Maintenu : boutons C sur A B X Y"),
     ("ls", "Stick"), ("rs", "Boutons C"), ("dpad", "Croix"), ("start", "Start"),
 ];
 const SATURN: Layout = &[

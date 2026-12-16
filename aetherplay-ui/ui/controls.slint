@@ -141,6 +141,13 @@ export component ControlsSheet inherits Rectangle {
             }
             ControlsMap { left: root.view.left; right: root.view.right; }
             Text {
+                text: "Boutons de la manette de la console : chaque jeu n'en utilise qu'une partie.";
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            Text {
                 text: root.view.auto ? "Se ferme quand le jeu démarre  ·  B pour fermer" : "B pour fermer";
                 color: Theme.text-muted;
                 font-size: 12px;
