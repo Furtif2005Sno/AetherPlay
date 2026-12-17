@@ -137,13 +137,38 @@ pub struct State {
     error: String,
     confirm: Option<Confirm>,
     saving: bool,
+    /// Head turn of the preview, in degrees.
+    yaw: i32,
+    /// On-screen keyboard open: the focused key.
+    kb: Option<usize>,
+    kb_shift: bool,
+    /// Shape or colour under the cursor of a grid, not chosen yet:
+    /// (category, setting, value). A chooses it; leaving the setting drops it.
+    cursor: Option<(usize, usize, usize)>,
 }
 
 /// Cache key of a drawing: the name is not drawn.
-fn key(m: &Value, size: u64) -> String {
+fn key(m: &Value, size: u64, yaw: i32) -> String {
     let mut m = m.clone();
     m["name"] = json!("");
-    format!("{size}:{m}")
+    format!("{size}:{yaw}:{m}")
+}
+
+/// On-screen keyboard for the name: rows of 10 keys, then Maj, Espace,
+/// Effacer, OK. (label, row, column, width in keys)
+fn keyboard(shift: bool) -> Vec<(String, i32, f32, f32)> {
+    let rows = ["1234567890", "azertyuiop", "qsdfghjklm", "wxcvbn,.-'", "éèàçùêâîô!"];
+    let mut v = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, ch) in row.chars().enumerate() {
+            let l = if shift { ch.to_uppercase().to_string() } else { ch.to_string() };
+            v.push((l, r as i32, c as f32, 1.0));
+        }
+    }
+    for (l, c, w) in [("Maj", 0.0, 2.0), ("Espace", 2.0, 4.0), ("Effacer", 6.0, 2.0), ("OK", 8.0, 2.0)] {
+        v.push((l.to_string(), 5, c, w));
+    }
+    v
 }
 
 fn decode(b64: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
@@ -292,7 +317,7 @@ impl App {
         let (top, bottom) = match k {
             K::Shape(..) | K::Color(..) => {
                 let pitch = if matches!(k, K::Shape(..)) { SHAPE_PITCH } else { COLOR_PITCH };
-                let line = (self.mii_value(k) / cols) as f32;
+                let line = (self.mii_focus(k) / cols) as f32;
                 let t = if line == 0.0 { y } else { y + HEAD + line * pitch };
                 (t, y + HEAD + (line + 1.0) * pitch + 8.0)
             }
@@ -316,7 +341,12 @@ impl App {
     }
 
     fn mii_select(&mut self, i: usize) {
+        if !self.mii.loaded {
+            return;
+        }
         self.mii.sel = Some(i);
+        self.mii.kb = None;
+        self.mii.cursor = None;
         self.mii.list_focus = i + 1;
         self.mii.zone = 1;
         self.mii.row = 0;
@@ -324,6 +354,9 @@ impl App {
     }
 
     fn mii_new(&mut self) {
+        if !self.mii.loaded {
+            return;
+        }
         if self.mii.miis.len() >= 99 {
             self.mii.error = "99 Mii au plus.".into();
             return;
@@ -380,9 +413,31 @@ impl App {
 
     /// Moves in a grid of `n` values on `cols` columns; false at an edge
     /// (the focus then goes to the next / previous setting).
+    /// The grid value under the cursor (the chosen one if the cursor has not moved).
+    fn mii_focus(&self, k: K) -> usize {
+        match self.mii.cursor {
+            Some((c, r, v)) if c == self.mii.cat && r == self.mii.row && self.mii.zone == 2 => v,
+            _ => self.mii_value(k),
+        }
+    }
+
+    /// The Mii as shown: with the shape or colour under the cursor.
+    fn mii_shown(&self) -> Option<Value> {
+        let mut m = self.mii_cur()?.clone();
+        if let Some((c, r, v)) = self.mii.cursor
+            && c == self.mii.cat
+            && self.mii.zone == 2
+            && let Some(&(_, k)) = CATS[c].1.get(r)
+            && let Some(f) = Self::mii_field(k)
+        {
+            m[f] = json!(v);
+        }
+        Some(m)
+    }
+
     fn mii_grid(&mut self, k: K, a: Action) -> bool {
         let (n, cols, _) = self.mii_row_size(k);
-        let v = self.mii_value(k);
+        let v = self.mii_focus(k);
         let nv = match a {
             Action::Left if v > 0 => v - 1,
             Action::Right if v + 1 < n => v + 1,
@@ -392,13 +447,12 @@ impl App {
             Action::Left | Action::Right => return true,
             _ => return false,
         };
-        if let Some(f) = Self::mii_field(k) {
-            self.mii_set(f, json!(nv));
-        }
+        self.mii.cursor = Some((self.mii.cat, self.mii.row, nv));
         true
     }
 
     fn mii_row_move(&mut self, up: bool) {
+        self.mii.cursor = None;
         let n = self.mii_cats().len();
         if up {
             self.mii.row = self.mii.row.saturating_sub(1);
@@ -409,6 +463,7 @@ impl App {
 
     fn mii_cat(&mut self, d: i32) {
         let n = CATS.len() as i32;
+        self.mii.cursor = None;
         self.mii.cat = ((self.mii.cat as i32 + d).rem_euclid(n)) as usize;
         self.mii.row = 0;
         self.mii.rows_scroll = 0.0;
@@ -436,8 +491,16 @@ impl App {
             self.mii_follow();
             return true;
         }
+        if self.mii.kb.is_some() {
+            self.mii_kb_action(a);
+            return true;
+        }
         if a == Action::Y {
             self.mii_save();
+            return true;
+        }
+        if matches!(a, Action::Lt | Action::Rt) {
+            self.mii_turn(if a == Action::Lt { -1 } else { 1 });
             return true;
         }
         match self.mii.zone {
@@ -479,7 +542,10 @@ impl App {
             _ => {
                 let Some(&(_, k)) = self.mii_cats().get(self.mii.row) else { return true };
                 match a {
-                    Action::B => self.mii.zone = 1,
+                    Action::B => {
+                        self.mii.cursor = None;
+                        self.mii.zone = 1;
+                    }
                     Action::Lb => self.mii_cat(-1),
                     Action::Rb => self.mii_cat(1),
                     Action::Up | Action::Down | Action::Left | Action::Right => {
@@ -503,6 +569,16 @@ impl App {
                         }
                     }
                     Action::A => {
+                        if let (K::Shape(f, _) | K::Color(f, _), Some((c, r, v))) = (k, self.mii.cursor)
+                            && c == self.mii.cat
+                            && r == self.mii.row
+                        {
+                            self.mii_set(f, json!(v));
+                            self.mii.cursor = None;
+                        }
+                        if let K::Name = k {
+                            self.mii.kb = Some(10);
+                        }
                         if let K::Choice(f, o) = k {
                             let v = (self.mii_get(f) as usize + 1) % o.len();
                             self.mii_set(f, json!(v));
@@ -562,6 +638,7 @@ impl App {
         }
         self.mii.zone = 2;
         self.mii.row = row;
+        self.mii.cursor = None;
         if let Some(&(_, k)) = self.mii_cats().get(row)
             && let Some(f) = Self::mii_field(k)
         {
@@ -577,13 +654,13 @@ impl App {
     }
 
     /// Asks the engine for a drawing not made yet.
-    fn mii_want(&mut self, m: &Value, size: u64) {
-        let k = key(m, size);
+    fn mii_want(&mut self, m: &Value, size: u64, yaw: i32) {
+        let k = key(m, size, yaw);
         if self.mii.heads.contains_key(&k) || self.mii.pending.contains(&k) || !self.mii.loaded {
             return;
         }
         self.mii.pending.insert(k.clone());
-        call("mii_render", json!({ "mii": m, "size": size }), move |app, r| {
+        call("mii_render", json!({ "mii": m, "size": size, "yaw": yaw }), move |app, r| {
             app.mii.pending.remove(&k);
             match r {
                 Ok(v) => {
@@ -621,8 +698,80 @@ impl App {
         });
     }
 
+    /// Turns the preview by 30° steps, from -180 to 180.
+    pub fn mii_turn(&mut self, d: i32) {
+        if self.mii.sel.is_none() {
+            return;
+        }
+        let y = self.mii.yaw + d * 30;
+        self.mii.yaw = if y > 180 { y - 360 } else if y <= -180 { y + 360 } else { y };
+    }
+
+    fn mii_name_edit(&mut self, f: impl FnOnce(&mut String)) {
+        let mut name = self.mii_cur().and_then(|m| m["name"].as_str()).unwrap_or_default().to_string();
+        f(&mut name);
+        let name: String = name.chars().take(NAME_MAX).collect();
+        self.mii_set("name", json!(name));
+    }
+
+    fn mii_kb_press(&mut self, i: usize) {
+        let keys = keyboard(self.mii.kb_shift);
+        let Some((label, ..)) = keys.get(i) else { return };
+        match label.as_str() {
+            "Maj" => self.mii.kb_shift = !self.mii.kb_shift,
+            "Espace" => self.mii_name_edit(|n| n.push(' ')),
+            "Effacer" => self.mii_name_edit(|n| {
+                n.pop();
+            }),
+            "OK" => self.mii.kb = None,
+            l => {
+                let l = l.to_string();
+                self.mii_name_edit(|n| n.push_str(&l));
+            }
+        }
+    }
+
+    fn mii_kb_action(&mut self, a: Action) {
+        let keys = keyboard(self.mii.kb_shift);
+        let Some(f) = self.mii.kb else { return };
+        let (_, row, col, w) = keys[f].clone();
+        let center = col + w / 2.0;
+        let in_row = |r: i32| keys.iter().enumerate().filter(move |(_, k)| k.1 == r);
+        let nf = match a {
+            Action::Left => f.checked_sub(1).filter(|&j| keys[j].1 == row),
+            Action::Right => Some(f + 1).filter(|&j| j < keys.len() && keys[j].1 == row),
+            Action::Up | Action::Down => {
+                let r = if a == Action::Up { row - 1 } else { row + 1 };
+                in_row(r).find(|(_, k)| k.2 <= center && center < k.2 + k.3).or_else(|| in_row(r).last()).map(|(j, _)| j)
+            }
+            _ => None,
+        };
+        match a {
+            Action::A => self.mii_kb_press(f),
+            Action::X => self.mii_name_edit(|n| {
+                n.pop();
+            }),
+            Action::B | Action::Start => self.mii.kb = None,
+            _ => {}
+        }
+        if let Some(j) = nf {
+            self.mii.kb = Some(j);
+        }
+    }
+
+    pub fn mii_kb_clicked(&mut self, i: usize) {
+        self.mii.kb = Some(i);
+        self.mii_kb_press(i);
+    }
+
     pub fn mii_hints(&self, v: &mut Vec<Hint>) {
         let h = |b: &str, l: &str| Hint { button: b.into(), label: l.into() };
+        if self.mii.kb.is_some() {
+            v.push(h("A", "Écrire"));
+            v.push(h("X", "Effacer"));
+            v.push(h("B", "Terminé"));
+            return;
+        }
         if let Some(c) = &self.mii.confirm {
             v.push(h("A", if matches!(c, Confirm::Quit) { "Enregistrer et quitter" } else { "Supprimer" }));
             if matches!(c, Confirm::Quit) {
@@ -642,11 +791,18 @@ impl App {
             }
             1 => {
                 v.push(h("A", "Choisir"));
+                v.push(h("LT/RT", "Tourner"));
                 v.push(h("LB/RB", "Catégorie"));
                 v.push(h("Y", "Enregistrer"));
                 v.push(h("B", "Mii"));
             }
             _ => {
+                match self.mii_cats().get(self.mii.row) {
+                    Some((_, K::Name)) => v.push(h("A", "Clavier")),
+                    Some((_, K::Shape(..) | K::Color(..))) => v.push(h("A", "Choisir")),
+                    _ => {}
+                }
+                v.push(h("LT/RT", "Tourner"));
                 v.push(h("LB/RB", "Catégorie"));
                 v.push(h("Y", "Enregistrer"));
                 v.push(h("B", "Retour"));
@@ -663,11 +819,14 @@ impl App {
         // Drawings: the list's heads, the Mii being edited, its thumbnails.
         let miis = self.mii.miis.clone();
         for m in &miis {
-            self.mii_want(m, THUMB);
+            self.mii_want(m, THUMB, 0);
         }
         let cur = self.mii_cur().cloned();
-        if let Some(m) = &cur {
-            self.mii_want(m, PREVIEW);
+        let shown = self.mii_shown();
+        if let Some(m) = &shown {
+            self.mii_want(m, PREVIEW, self.mii.yaw);
+        }
+        if cur.is_some() {
             for &(_, k) in self.mii_cats() {
                 if let K::Shape(f, n) = k {
                     self.mii_want_thumbs(f, n);
@@ -677,7 +836,7 @@ impl App {
         let m = &self.mii;
         let mut cards = vec![MiiCard { name: "Nouveau Mii".into(), add: true, ..Default::default() }];
         for (i, x) in m.miis.iter().enumerate() {
-            let img = m.heads.get(&key(x, THUMB)).cloned();
+            let img = m.heads.get(&key(x, THUMB, 0)).cloned();
             cards.push(MiiCard {
                 name: x["name"].as_str().unwrap_or("Mii").into(),
                 has_image: img.is_some(),
@@ -695,7 +854,7 @@ impl App {
         ui.set_mii_row(m.row as i32);
         ui.set_mii_rows_scroll(m.rows_scroll);
         let (preview, busy) = match &cur {
-            Some(c) => match m.heads.get(&key(c, PREVIEW)) {
+            Some(_) => match shown.as_ref().and_then(|c| m.heads.get(&key(c, PREVIEW, m.yaw))) {
                 Some(i) => (Some(i.clone()), false),
                 // While the new drawing comes, the last one of this Mii stays.
                 None => (ui.get_mii_has_preview().then(|| ui.get_mii_preview()), true),
@@ -716,6 +875,10 @@ impl App {
             None => String::new(),
         };
         ui.set_mii_confirm(confirm.into());
+        ui.set_mii_kb_open(m.kb.is_some());
+        ui.set_mii_kb_focus(m.kb.map(|k| k as i32).unwrap_or(-1));
+        let keys: Vec<KbKey> = keyboard(m.kb_shift).into_iter().map(|(l, r, c, w)| KbKey { label: l.into(), row: r, col: c, w }).collect();
+        ui.set_mii_kb_keys(ModelRc::new(VecModel::from(keys)));
         ui.set_mii_can_save(!m.saving && (m.dirty.iter().any(|d| *d) || !m.deleted.is_empty()));
         let mut rows = Vec::new();
         let mut y = 0.0;
@@ -724,6 +887,7 @@ impl App {
             let mut r = MRow {
                 label: label.into(),
                 value: self.mii_value(k) as i32,
+                focus: self.mii_focus(k) as i32,
                 max: n.saturating_sub(1) as i32,
                 cols: cols as i32,
                 y,
@@ -735,9 +899,7 @@ impl App {
                     r.kind = 0;
                     let imgs = self.mii.thumbs.get(f).map(|(_, v)| v.clone()).unwrap_or_else(|| vec![Image::default(); n]);
                     r.thumbs = ModelRc::new(VecModel::from(imgs));
-                    if matches!(f, "beard_type") {
-                        r.note = "types 4 et 5 : bientôt dessinés".into();
-                    }
+                    let _ = f;
                 }
                 K::Color(_, p) => {
                     r.kind = 1;
@@ -748,12 +910,7 @@ impl App {
                     };
                     r.colors = ModelRc::new(VecModel::from(self.mii.palette.get(key).cloned().unwrap_or_default()));
                 }
-                K::Slider(f, _) => {
-                    r.kind = 2;
-                    if matches!(f, "faceline_wrinkle" | "faceline_make") {
-                        r.note = "pas encore dessiné ici".into();
-                    }
-                }
+                K::Slider(..) => r.kind = 2,
                 K::Choice(_, o) => {
                     r.kind = 3;
                     r.options = ModelRc::new(VecModel::from(o.iter().map(|s| SharedString::from(*s)).collect::<Vec<_>>()));

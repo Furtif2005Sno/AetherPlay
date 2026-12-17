@@ -1837,6 +1837,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_mii_cat_clicked(move |i| with(Box::new(move |app| app.mii_cat_clicked(i.max(0) as usize))));
     ui.on_mii_cell_clicked(move |r, v| with(Box::new(move |app| app.mii_cell_clicked(r.max(0) as usize, v.max(0) as usize))));
     ui.on_mii_close(move || with(Box::new(|app| app.mii_close_clicked())));
+    ui.on_mii_turn(move |d| with(Box::new(move |app| app.mii_turn(d))));
+    ui.on_mii_kb_clicked(move |i| with(Box::new(move |app| app.mii_kb_clicked(i.max(0) as usize))));
     ui.on_mii_save(move || with(Box::new(|app| { app.mii_action(Action::Y); })));
     ui.on_setup_start(move || with(Box::new(|app| app.setup_start())));
     ui.on_setup_toggle(move |i| with(Box::new(move |app| app.setup_toggle(i as usize))));

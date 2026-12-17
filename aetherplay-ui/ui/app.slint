@@ -301,6 +301,11 @@ export component AppWindow inherits Window {
     callback mii-cell-clicked(int, int);
     callback mii-close();
     callback mii-save();
+    callback mii-turn(int);
+    in property <bool> mii-kb-open;
+    in property <[KbKey]> mii-kb-keys;
+    in property <int> mii-kb-focus;
+    callback mii-kb-clicked(int);
     in property <bool> mii-can-save;
 
     forward-focus: keys;
@@ -956,6 +961,11 @@ export component AppWindow inherits Window {
         cell-clicked(r, v) => { root.mii-cell-clicked(r, v); }
         close => { root.mii-close(); }
         save => { root.mii-save(); }
+        turn(d) => { root.mii-turn(d); }
+        kb-open: root.mii-kb-open;
+        kb-keys: root.mii-kb-keys;
+        kb-focus: root.mii-kb-focus;
+        kb-clicked(i) => { root.mii-kb-clicked(i); }
         can-save: root.mii-can-save;
     }
 

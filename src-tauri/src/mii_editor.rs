@@ -80,7 +80,7 @@ pub fn new_mii(female: bool) -> Value {
 
 /// PNGs (base64) of `mii` drawn `size` px wide; with `field`, once per value
 /// of `values`, that feature set to it (the editor's thumbnails).
-pub async fn render(app: &AppHandle, mii: Value, size: u64, field: Option<String>, values: Vec<u8>) -> Result<Value, String> {
+pub async fn render(app: &AppHandle, mii: Value, size: u64, yaw: f32, field: Option<String>, values: Vec<u8>) -> Result<Value, String> {
     let model = model(app)?;
     let base: Mii = serde_json::from_value(mii).map_err(|e| e.to_string())?;
     let size = size.clamp(32, 512) as usize;
@@ -99,7 +99,7 @@ pub async fn render(app: &AppHandle, mii: Value, size: u64, field: Option<String
         let b64 = base64::engine::general_purpose::STANDARD;
         variants
             .iter()
-            .map(|m| mii_render::render_png(&model, m, size).map(|p| b64.encode(p)))
+            .map(|m| mii_render::render_png(&model, m, size, yaw).map(|p| b64.encode(p)))
             .collect::<Result<Vec<_>, _>>()
             .map(|v| json!(v))
     })

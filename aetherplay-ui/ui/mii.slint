@@ -2,7 +2,7 @@
 // middle, its shapes, colours and settings on the right. Controller first:
 // Rust moves the focus and the scroll; the mouse clicks the same things.
 import { Theme } from "theme.slint";
-import { Pane } from "parts.slint";
+import { Pane, KbKey } from "parts.slint";
 
 export struct MiiCard { name: string, image: image, has-image: bool, dirty: bool, add: bool }
 
@@ -13,6 +13,7 @@ export struct MRow {
     kind: int,
     label: string,
     value: int,
+    focus: int,         // grid cell under the cursor
     max: int,
     cols: int,
     thumbs: [image],
@@ -59,6 +60,11 @@ export component MiiEditor inherits Rectangle {
     callback cell-clicked(int, int);    // row, value
     callback close();
     callback save();
+    callback turn(int);
+    in property <bool> kb-open;
+    in property <[KbKey]> kb-keys;
+    in property <int> kb-focus;
+    callback kb-clicked(int);
     in property <bool> can-save;
     out property <length> rows-view: panel.height - 64px;
     out property <length> list-view: list.height;
@@ -162,11 +168,21 @@ export component MiiEditor inherits Rectangle {
             opacity: root.busy ? 0.85 : 1;
             animate opacity { duration: 120ms; }
         }
+        for d[i] in [-1, 1]: Rectangle {
+            x: i == 0 ? 0 : parent.width - 44px;
+            y: parent.height - 56px; width: 44px; height: 44px; border-radius: 22px;
+            visible: root.has-preview;
+            background: tta.has-hover ? #ffffff1c : Theme.elevated;
+            border-width: 1px; border-color: Theme.border;
+            Text { text: i == 0 ? "‹" : "›"; color: Theme.text; font-size: 26px; font-weight: 700; }
+            tta := TouchArea { mouse-cursor: pointer; clicked => { root.turn(d); } }
+        }
         Text {
+            x: 50px; width: parent.width - 100px;
             y: parent.height - 52px;
             text: root.title;
             color: Theme.text; font-size: 22px; font-weight: 800;
-            horizontal-alignment: center; width: parent.width; overflow: elide;
+            horizontal-alignment: center; overflow: elide;
         }
     }
 
@@ -210,7 +226,7 @@ export component MiiEditor inherits Rectangle {
                         y: floor(i / r.cols) * 70px;
                         width: 64px; height: 64px;
                         selected: i == r.value;
-                        focused: rf && i == r.value;
+                        focused: rf && i == r.focus;
                         clicked => { root.cell-clicked(ri, i); }
                         Image { source: t; width: 60px; height: 60px; image-fit: contain; }
                     }
@@ -223,8 +239,8 @@ export component MiiEditor inherits Rectangle {
                         y: floor(i / r.cols) * 40px;
                         width: 34px; height: 34px; border-radius: 17px;
                         background: c;
-                        border-width: rf && i == r.value ? 3px : i == r.value ? 2px : 1px;
-                        border-color: rf && i == r.value ? white : i == r.value ? #b98cff : #ffffff26;
+                        border-width: rf && i == r.focus ? 3px : i == r.value ? 2px : 1px;
+                        border-color: rf && i == r.focus ? white : i == r.value ? #b98cff : #ffffff26;
                         TouchArea { mouse-cursor: pointer; clicked => { root.cell-clicked(ri, i); } }
                     }
                 }
@@ -281,6 +297,29 @@ export component MiiEditor inherits Rectangle {
                     TouchArea { mouse-cursor: text; clicked => { root.cell-clicked(ri, 0); } }
                 }
             }
+        }
+    }
+
+    // ---- keyboard for the name (over the bottom of the settings)
+    if root.kb-open: Rectangle {
+        property <length> pitch: (panel.width - 36px) / 10;
+        x: panel.x; width: panel.width;
+        height: 6 * self.pitch + 36px;
+        y: panel.y + panel.height - self.height;
+        border-radius: 18px;
+        background: #12121cf8;
+        border-width: 1px; border-color: Theme.border-strong;
+        TouchArea { }
+        for k[i] in root.kb-keys: Rectangle {
+            x: 18px + k.col * parent.pitch;
+            y: 18px + k.row * parent.pitch;
+            width: k.w * parent.pitch - 5px; height: parent.pitch - 5px;
+            border-radius: 9px;
+            property <bool> f: i == root.kb-focus;
+            background: f ? Theme.brand : kta2.has-hover ? #ffffff24 : Theme.elevated;
+            border-width: f ? 2px : 1px; border-color: f ? white : Theme.border;
+            Text { text: k.label; color: Theme.text; font-size: k.w > 1 ? 13px : 16px; font-weight: 700; }
+            kta2 := TouchArea { mouse-cursor: pointer; clicked => { root.kb-clicked(i); } }
         }
     }
 

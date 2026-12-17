@@ -451,6 +451,8 @@ enum Paint<'a> {
     Line(&'a Tex),
     /// Glasses: colour from R, alpha from G, mirrored across the frame.
     Glass(&'a Tex, Rgb),
+    /// Texture lit like a solid (the faceline with make-up, wrinkles…).
+    Lit(&'a Tex),
 }
 
 struct Canvas {
@@ -458,6 +460,8 @@ struct Canvas {
     h: usize,
     px: Vec<[f32; 4]>,
     z: Vec<f32>,
+    /// Turn of the head around its vertical axis: (sin, cos).
+    yaw: (f32, f32),
 }
 
 impl Canvas {
@@ -470,12 +474,17 @@ impl Canvas {
             [v[0] / n, v[1] / n, v[2] / n]
         };
         let (w, h) = (self.w, self.h);
+        let (sy, cy) = self.yaw;
+        // Turned around the head's middle (z = PIVOT).
+        const PIVOT: f32 = 10.0;
         let pts: Vec<[f32; 3]> = mesh
             .p
             .iter()
             .map(|p| {
                 let x = if flip { -p[0] } else { p[0] };
-                [(x * scale[0] + off[0]) * s + w as f32 / 2.0, h as f32 - ((p[1] * scale[1] + off[1]) * s + h as f32 * 0.12), p[2] * scale[2] + off[2]]
+                let (x, y, z) = (x * scale[0] + off[0], p[1] * scale[1] + off[1], p[2] * scale[2] + off[2] - PIVOT);
+                let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
+                [x * s + w as f32 / 2.0, h as f32 - (y * s + h as f32 * 0.12), z + PIVOT]
             })
             .collect();
         for t in mesh.i.chunks_exact(3) {
@@ -494,6 +503,15 @@ impl Canvas {
                     Paint::Flat(t) => {
                         let uv = lerp2(&mesh.uv);
                         t.sample(uv[0], uv[1])
+                    }
+                    // The faceline's picture is one half, mirrored.
+                    Paint::Lit(t) => {
+                        let uv = lerp2(&mesh.uv);
+                        let m = |v: f32| {
+                            let v = v.rem_euclid(2.0);
+                            if v > 1.0 { 2.0 - v } else { v }
+                        };
+                        t.sample(m(uv[0]), m(uv[1]))
                     }
                     Paint::Line(t) => {
                         let uv = lerp2(&mesh.uv);
@@ -515,13 +533,14 @@ impl Canvas {
                 if col[3] >= 0.999 {
                     zb[idx] = z;
                 }
-                let lit = if let Paint::Solid(_) | Paint::Glass(..) = paint {
+                let lit = if let Paint::Solid(_) | Paint::Glass(..) | Paint::Lit(_) = paint {
                     let n: Vec<f32> = (0..3)
                         .map(|k| {
                             let v = w0 * mesh.n[ia][k] + w1 * mesh.n[ib][k] + w2 * mesh.n[ic][k];
                             if k == 0 && flip { -v } else { v }
                         })
                         .collect();
+                    let n = [n[0] * cy + n[2] * sy, n[1], -n[0] * sy + n[2] * cy];
                     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
                     ((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / len).max(0.0) * 0.55 + 0.55
                 } else {
@@ -533,18 +552,58 @@ impl Canvas {
     }
 }
 
+/// The faceline's own picture: the skin, then make-up, wrinkles and the
+/// painted beards (types 4 and 5), each over the whole texture. None when
+/// there is nothing on the skin.
+fn faceline_texture(model: &Model, m: &Mii) -> Option<Tex> {
+    let make = (m.faceline_make > 0).then(|| model.texture("makeup", m.faceline_make as usize)).flatten();
+    let wrinkle = (m.faceline_wrinkle > 0).then(|| model.texture("wrinkle", m.faceline_wrinkle as usize)).flatten();
+    let beard = (m.beard_type >= 4).then(|| model.texture("beard", m.beard_type as usize - 4)).flatten();
+    if make.is_none() && wrinkle.is_none() && beard.is_none() {
+        return None;
+    }
+    let skin = color(&SKIN, m.faceline_color);
+    let beard_color = color(&COMMON, m.beard_color);
+    let (w, h) = (256, 512);
+    let mut px = vec![[skin[0], skin[1], skin[2], 1.0]; w * h];
+    for (i, p) in px.iter_mut().enumerate() {
+        let (u, v) = (((i % w) as f32 + 0.5) / w as f32, ((i / w) as f32 + 0.5) / h as f32);
+        if let Some(t) = &make {
+            let c = t.sample(u, v);
+            over(p, c);
+        }
+        if let Some(t) = &wrinkle {
+            over(p, [0.0, 0.0, 0.0, t.sample(u, v)[0]]);
+        }
+        if let Some(t) = &beard {
+            let a = t.sample(u, v)[0];
+            over(p, [beard_color[0], beard_color[1], beard_color[2], a]);
+        }
+    }
+    Some(Tex { w, h, px })
+}
+
 /// The Mii's head, front view, `size` x `size` straight-alpha RGBA.
 pub fn render(model: &Model, m: &Mii, size: usize) -> Vec<u8> {
+    render_turned(model, m, size, 0.0)
+}
+
+/// The same, the head turned by `yaw` degrees (positive: to its left).
+pub fn render_turned(model: &Model, m: &Mii, size: usize, yaw: f32) -> Vec<u8> {
     let ss = 2; // drawn twice as large, then averaged: smooth edges
     let (w, h) = (size * ss, size * ss);
-    let mut cv = Canvas { w, h, px: vec![[0.0; 4]; w * h], z: vec![f32::MIN; w * h] };
+    let yaw = yaw.to_radians().sin_cos();
+    let mut cv = Canvas { w, h, px: vec![[0.0; 4]; w * h], z: vec![f32::MIN; w * h], yaw };
     let fl = m.faceline_type as usize;
     let [hair_at, nose_at, beard_at] = model.faceline_points(fl).unwrap_or([[0.0; 3], [0.0, 24.5, 26.0], [0.0; 3]]);
     let skin = color(&SKIN, m.faceline_color);
     let flip = m.hair_flip == 1;
     let one = [1.0; 3];
     if let Some(s) = model.shape("faceline", fl) {
-        cv.draw(&s, Paint::Solid(skin), [0.0; 3], one, false);
+        match faceline_texture(model, m) {
+            Some(t) => cv.draw(&s, Paint::Lit(&t), [0.0; 3], one, false),
+            None => cv.draw(&s, Paint::Solid(skin), [0.0; 3], one, false),
+        }
     }
     if let Some(s) = model.shape("forehead", m.hair_type as usize) {
         cv.draw(&s, Paint::Solid(skin), hair_at, one, flip);
@@ -552,7 +611,7 @@ pub fn render(model: &Model, m: &Mii, size: usize) -> Vec<u8> {
     if let Some(s) = model.shape("hair", m.hair_type as usize) {
         cv.draw(&s, Paint::Solid(color(&COMMON, m.hair_color)), hair_at, one, flip);
     }
-    // Beard types 1-3 have a shape; 4 and 5 are painted on the face (to do).
+    // Beard types 1-3 have a shape; 4 and 5 are painted on the faceline.
     if (1..4).contains(&m.beard_type) {
         if let Some(s) = model.shape("beard", m.beard_type as usize) {
             cv.draw(&s, Paint::Solid(color(&COMMON, m.beard_color)), beard_at, one, false);
@@ -603,8 +662,8 @@ pub fn render(model: &Model, m: &Mii, size: usize) -> Vec<u8> {
 }
 
 /// The same, as a PNG file's bytes.
-pub fn render_png(model: &Model, m: &Mii, size: usize) -> Result<Vec<u8>, String> {
-    let rgba = render(model, m, size);
+pub fn render_png(model: &Model, m: &Mii, size: usize, yaw: f32) -> Result<Vec<u8>, String> {
+    let rgba = render_turned(model, m, size, yaw);
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, size as u32, size as u32);
@@ -674,8 +733,18 @@ mod tests {
         c.mouth_type = 5;
         c.eyebrow_type = 10;
         c.hair_flip = 1;
-        for (name, m) in [("aetherplay", a), ("test", b), ("barbu", c)] {
-            std::fs::write(out.join(format!("{name}.png")), render_png(&model, &m, 256).unwrap()).unwrap();
+        let mut d = Mii::new(false, "Peint");
+        d.faceline_make = 3;
+        d.faceline_wrinkle = 4;
+        d.beard_type = 4;
+        d.beard_color = 1;
+        let mut e = Mii::new(true, "Maquillage");
+        e.faceline_make = 9;
+        e.faceline_wrinkle = 2;
+        for (name, m, yaw) in [("aetherplay", &a, 0.0), ("test", &b, 0.0), ("barbu", &c, 0.0), ("peint", &d, 0.0), ("maquillage", &e, 0.0),
+            ("barbu-30", &c, 30.0), ("aetherplay-60", &a, -60.0), ("peint-90", &d, 90.0)]
+        {
+            std::fs::write(out.join(format!("{name}.png")), render_png(&model, m, 256, yaw).unwrap()).unwrap();
         }
     }
 }
