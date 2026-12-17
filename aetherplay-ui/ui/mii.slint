@@ -1,0 +1,301 @@
+// Mii editor (Switch): the Miis on the left, the categories, the Mii in the
+// middle, its shapes, colours and settings on the right. Controller first:
+// Rust moves the focus and the scroll; the mouse clicks the same things.
+import { Theme } from "theme.slint";
+import { Pane } from "parts.slint";
+
+export struct MiiCard { name: string, image: image, has-image: bool, dirty: bool, add: bool }
+
+// One setting of the right panel. kind: 0 shapes (thumbnails), 1 colours,
+// 2 slider, 3 choice (options), 4 text (the name). Rust gives each row its
+// place (y, height) and the grid its columns, so it knows what is on screen.
+export struct MRow {
+    kind: int,
+    label: string,
+    value: int,
+    max: int,
+    cols: int,
+    thumbs: [image],
+    colors: [color],
+    options: [string],
+    text: string,
+    note: string,
+    y: length,
+    height: length,
+}
+
+component Cell inherits Rectangle {
+    in property <bool> selected;
+    in property <bool> focused;
+    callback clicked();
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff1c : Theme.elevated;
+    border-width: focused ? 3px : selected ? 2px : 1px;
+    border-color: focused ? white : selected ? #b98cff : Theme.border;
+    animate border-color { duration: 120ms; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component MiiEditor inherits Rectangle {
+    in property <[MiiCard]> miis;
+    in property <int> list-focus;
+    in property <length> list-scroll;
+    in property <int> zone;             // 0 Miis, 1 categories, 2 settings
+    in property <[string]> cats;
+    in property <int> cat;
+    in property <[MRow]> rows;
+    in property <int> frow;
+    in property <length> rows-scroll;
+    in property <image> preview;
+    in property <bool> has-preview;
+    in property <bool> busy;
+    in property <string> title;
+    in property <string> status;
+    in property <string> notice;
+    in property <string> error;
+    in property <string> confirm;       // question at the bottom, A / B answer
+    callback list-clicked(int);
+    callback cat-clicked(int);
+    callback cell-clicked(int, int);    // row, value
+    callback close();
+    callback save();
+    in property <bool> can-save;
+    out property <length> rows-view: panel.height - 64px;
+    out property <length> list-view: list.height;
+
+    background: Theme.bg;
+    TouchArea { }   // nothing under the editor takes the mouse
+
+    // ---- header
+    Text {
+        x: 40px; y: 26px;
+        text: "Mes Mii";
+        color: Theme.text; font-size: 26px; font-weight: 800;
+    }
+    Rectangle {
+        x: 180px; y: 30px; height: 26px;
+        width: st.preferred-width + 24px;
+        border-radius: 13px;
+        background: Theme.elevated;
+        border-width: 1px; border-color: Theme.border;
+        st := Text { text: root.status; color: Theme.text-dim; font-size: 13px; font-weight: 700; }
+    }
+    Rectangle {
+        x: root.width - 80px - self.width; y: 22px; height: 40px;
+        width: sv.preferred-width + 40px;
+        border-radius: 20px;
+        background: root.can-save ? (sta.has-hover ? @linear-gradient(90deg, #9a4cf5 0%, #ff8a2a 100%) : Theme.brand) : Theme.elevated;
+        opacity: root.can-save ? 1 : 0.6;
+        sv := Text { text: "Enregistrer (Y)"; color: white; font-size: 14px; font-weight: 800; }
+        sta := TouchArea { mouse-cursor: pointer; clicked => { root.save(); } }
+    }
+    Rectangle {
+        x: root.width - 64px; y: 22px; width: 40px; height: 40px; border-radius: 20px;
+        background: cta.has-hover ? #ffffff1c : transparent;
+        Text { text: "✕"; color: Theme.text-dim; font-size: 18px; }
+        cta := TouchArea { mouse-cursor: pointer; clicked => { root.close(); } }
+    }
+
+    // ---- Miis
+    list := Pane {
+        x: 24px; y: 80px; width: 236px; height: root.height - 80px - 84px;
+        content-y: -root.list-scroll;
+        content-height: root.miis.length * 76px;
+        for m[i] in root.miis: Rectangle {
+            y: i * 76px; height: 68px; width: parent.width;
+            property <bool> f: i == root.list-focus;
+            border-radius: 14px;
+            background: f && root.zone == 0 ? Theme.surface : lta.has-hover ? Theme.surface-soft : transparent;
+            border-width: f ? (root.zone == 0 ? 2px : 1px) : 0px;
+            border-color: root.zone == 0 ? white : #b98cff;
+            Rectangle {
+                x: 8px; width: 52px; height: 52px; border-radius: 26px;
+                background: m.add ? Theme.brand-diag : #ffffff10;
+                clip: true;
+                if m.add: Text { text: "+"; color: white; font-size: 26px; font-weight: 700; }
+                if m.has-image: Image { source: m.image; width: parent.width; height: parent.height; image-fit: contain; }
+            }
+            Text {
+                x: 72px; width: parent.width - 80px;
+                text: m.name + (m.dirty ? "  •" : "");
+                color: Theme.text; font-size: 15px; font-weight: f ? 800 : 600;
+                overflow: elide;
+            }
+            lta := TouchArea { mouse-cursor: pointer; clicked => { root.list-clicked(i); } }
+        }
+    }
+
+    // ---- categories
+    property <bool> editing: root.zone > 0;
+    Rectangle {
+        x: 276px; y: 80px; width: 170px; height: root.height - 80px - 84px;
+        opacity: root.editing ? 1 : 0.45;
+        for c[i] in root.cats: Rectangle {
+            y: i * 46px; height: 40px;
+            property <bool> f: i == root.cat;
+            border-radius: 20px;
+            background: f ? (root.zone == 1 ? Theme.brand : #ffffff1c) : kta.has-hover ? Theme.surface-soft : transparent;
+            border-width: f && root.zone == 1 ? 2px : 0px;
+            border-color: white;
+            Text { x: 18px; text: c; color: Theme.text; font-size: 15px; font-weight: f ? 800 : 600; }
+            kta := TouchArea { mouse-cursor: pointer; clicked => { root.cat-clicked(i); } }
+        }
+    }
+
+    // ---- the Mii
+    property <length> mid-x: 462px;
+    property <length> mid-w: max(160px, root.width - self.mid-x - panel.width - 40px);
+    Rectangle {
+        x: root.mid-x; y: 80px; width: root.mid-w; height: root.height - 80px - 84px;
+        property <length> side: min(self.width, self.height - 60px);
+        Rectangle {
+            y: (parent.height - 60px - parent.side) / 2;
+            width: parent.side; height: parent.side;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #8833ef33 0%, #f9720214 55%, transparent 72%);
+        }
+        if root.has-preview: Image {
+            y: (parent.height - 60px - parent.side) / 2;
+            width: parent.side; height: parent.side;
+            source: root.preview;
+            image-fit: contain;
+            opacity: root.busy ? 0.85 : 1;
+            animate opacity { duration: 120ms; }
+        }
+        Text {
+            y: parent.height - 52px;
+            text: root.title;
+            color: Theme.text; font-size: 22px; font-weight: 800;
+            horizontal-alignment: center; width: parent.width; overflow: elide;
+        }
+    }
+
+    // ---- settings of the category
+    panel := Rectangle {
+        x: root.width - self.width - 24px; y: 80px;
+        width: 468px; height: root.height - 80px - 84px;
+        border-radius: 18px;
+        background: #ffffff08;
+        border-width: 1px; border-color: Theme.border;
+        opacity: root.editing ? 1 : 0.45;
+        Text {
+            x: 20px; y: 18px;
+            text: root.cats[root.cat];
+            color: Theme.text; font-size: 19px; font-weight: 800;
+        }
+        Pane {
+            x: 18px; y: 56px; width: parent.width - 36px; height: parent.height - 64px;
+            content-y: -root.rows-scroll;
+            content-height: 99999px;
+            for r[ri] in root.rows: Rectangle {
+                y: r.y; height: r.height; width: parent.width;
+                property <bool> rf: root.zone == 2 && ri == root.frow;
+                Text {
+                    x: 0; y: 0; height: 22px; width: parent.width;
+                    horizontal-alignment: left;
+                    text: r.label;
+                    color: rf ? Theme.text : Theme.text-muted;
+                    font-size: 13px; font-weight: 800; letter-spacing: 0.5px;
+                }
+                if r.note != "": Text {
+                    x: 0; y: 0; height: 22px; width: parent.width;
+                    horizontal-alignment: right;
+                    text: r.note; color: Theme.text-muted; font-size: 12px;
+                }
+                // shapes
+                if r.kind == 0: Rectangle {
+                    y: 28px; height: parent.height - 28px;
+                    for t[i] in r.thumbs: Cell {
+                        x: Math.mod(i, r.cols) * 70px;
+                        y: floor(i / r.cols) * 70px;
+                        width: 64px; height: 64px;
+                        selected: i == r.value;
+                        focused: rf && i == r.value;
+                        clicked => { root.cell-clicked(ri, i); }
+                        Image { source: t; width: 60px; height: 60px; image-fit: contain; }
+                    }
+                }
+                // colours
+                if r.kind == 1: Rectangle {
+                    y: 28px; height: parent.height - 28px;
+                    for c[i] in r.colors: Rectangle {
+                        x: Math.mod(i, r.cols) * 40px;
+                        y: floor(i / r.cols) * 40px;
+                        width: 34px; height: 34px; border-radius: 17px;
+                        background: c;
+                        border-width: rf && i == r.value ? 3px : i == r.value ? 2px : 1px;
+                        border-color: rf && i == r.value ? white : i == r.value ? #b98cff : #ffffff26;
+                        TouchArea { mouse-cursor: pointer; clicked => { root.cell-clicked(ri, i); } }
+                    }
+                }
+                // slider
+                if r.kind == 2: Rectangle {
+                    y: 30px; height: 30px;
+                    Rectangle {
+                        x: 0; width: parent.width - 56px; height: 6px; border-radius: 3px;
+                        background: #ffffff1c;
+                        Rectangle {
+                            x: 0; width: parent.width * r.value / max(1, r.max); height: 6px; border-radius: 3px;
+                            background: Theme.brand;
+                        }
+                        Rectangle {
+                            x: parent.width * r.value / max(1, r.max) - 9px;
+                            width: 18px; height: 18px; border-radius: 9px;
+                            background: white;
+                            border-width: rf ? 3px : 0px; border-color: #b98cff;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cell-clicked(ri, round(self.mouse-x / self.width * r.max)); }
+                        }
+                    }
+                    Text {
+                        x: parent.width - 40px; width: 40px;
+                        text: r.value; color: Theme.text-dim; font-size: 14px; font-weight: 700;
+                        horizontal-alignment: right;
+                    }
+                }
+                // choice
+                if r.kind == 3: Rectangle {
+                    y: 28px; height: 36px;
+                    for o[i] in r.options: Rectangle {
+                        x: i * (parent.width / r.options.length);
+                        width: parent.width / r.options.length - 8px; height: 36px; border-radius: 18px;
+                        background: i == r.value ? (rf ? Theme.brand : #ffffff24) : Theme.elevated;
+                        border-width: rf && i == r.value ? 2px : 1px;
+                        border-color: rf && i == r.value ? white : Theme.border;
+                        Text { text: o; color: Theme.text; font-size: 14px; font-weight: 700; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.cell-clicked(ri, i); } }
+                    }
+                }
+                // name
+                if r.kind == 4: Rectangle {
+                    y: 28px; height: 40px; border-radius: 12px;
+                    background: Theme.elevated;
+                    border-width: rf ? 2px : 1px; border-color: rf ? white : Theme.border;
+                    Text {
+                        x: 14px; width: parent.width - 28px;
+                        text: r.text + (rf ? "▏" : "");
+                        color: Theme.text; font-size: 16px; font-weight: 700;
+                    }
+                    TouchArea { mouse-cursor: text; clicked => { root.cell-clicked(ri, 0); } }
+                }
+            }
+        }
+    }
+
+    // ---- messages
+    if root.error != "" || root.notice != "" || root.confirm != "": Rectangle {
+        x: 24px; y: root.height - 76px; height: 40px;
+        width: min(root.width - 48px, msg.preferred-width + 32px);
+        border-radius: 20px;
+        background: root.confirm != "" ? #2a1a40f0 : root.error != "" ? #3a1418f0 : #13261af0;
+        border-width: 1px;
+        border-color: root.confirm != "" ? #b98cff : root.error != "" ? Theme.red : #4ade80;
+        msg := Text {
+            text: root.confirm != "" ? root.confirm : root.error != "" ? root.error : root.notice;
+            color: Theme.text; font-size: 14px; font-weight: 700;
+            overflow: elide;
+        }
+    }
+}

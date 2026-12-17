@@ -60,6 +60,7 @@ pub enum Act {
     Emu(String),
     PlatEmu(String),
     ImportKeys,
+    Mii,
     CacheClear,
     ImageClear,
     CacheDelete(String),
@@ -666,6 +667,12 @@ impl App {
                     String::new(),
                     "Les jeux Switch ont besoin du fichier prod.keys de ta console (et de title.keys s'il est à côté). Il est installé dans tous tes émulateurs Switch. Au lancement, un émulateur sans clés reçoit celles d'un autre.",
                     vec![("Importer mes clés…", Act::ImportKeys)],
+                ));
+                v.push(buttons(
+                    "Mes Mii",
+                    String::new(),
+                    "Crée et modifie tes Mii, dessinés avec les graphismes de ton propre firmware. Ils sont enregistrés dans tes émulateurs Switch.",
+                    vec![("Ouvrir l'éditeur de Mii", Act::Mii)],
                 ));
                 for k in &s.switch_keys {
                     let mut r = info(
@@ -1404,6 +1411,7 @@ impl App {
                 let focus = items.iter().position(|(_, p)| matches!(p, Pick::PlatEmu(_, c) if *c == cur)).unwrap_or(0);
                 self.open_picker(&format!("Émulateur pour {platform}"), items, focus);
             }
+            Act::Mii => self.mii_open(),
             Act::ImportKeys => call("pick_path", json!({ "directory": false, "title": "Fichier prod.keys de ta Switch" }), |_, r| {
                 let Some(path) = r.ok().and_then(|v| v.as_str().map(str::to_owned)) else { return };
                 call("import_switch_keys", json!({ "path": path }), |app, r| {

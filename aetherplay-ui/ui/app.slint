@@ -13,8 +13,9 @@ import { GamePage, GameView, LaunchView, GChip, GGroup, GKV, GFile } from "game.
 import { ControlsSheet, ControlsView, CtlItem, IngameMenu } from "controls.slint";
 import { PauseWindow } from "pause.slint";
 import { FilterPanel, FRow } from "filters.slint";
+import { MiiEditor, MiiCard, MRow } from "mii.slint";
 
-export { PauseWindow, FRow, Theme, SRow, NoteLine, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem, ControlsView, CtlItem }
+export { PauseWindow, FRow, Theme, SRow, NoteLine, ToastView, NotifRow, SetupEmu, GameView, LaunchView, GChip, GGroup, GKV, GFile, DlItem, ControlsView, CtlItem, MiiCard, MRow }
 
 
 component SectionTitle inherits Text {
@@ -275,6 +276,32 @@ export component AppWindow inherits Window {
     callback setup-install();
     callback setup-finish();
     callback picker-hovered(int);
+    in property <bool> mii-open;
+    in property <[MiiCard]> mii-cards;
+    in property <int> mii-list-focus;
+    in property <length> mii-list-scroll;
+    in property <int> mii-zone;
+    in property <[string]> mii-cats;
+    in property <int> mii-cat;
+    in property <[MRow]> mii-rows;
+    in property <int> mii-row;
+    in property <length> mii-rows-scroll;
+    in property <image> mii-preview;
+    in property <bool> mii-has-preview;
+    in property <bool> mii-busy;
+    in property <string> mii-title;
+    in property <string> mii-status;
+    in property <string> mii-notice;
+    in property <string> mii-error;
+    in property <string> mii-confirm;
+    out property <length> mii-rows-view: root.height - 80px - 84px - 64px;
+    out property <length> mii-list-view: root.height - 80px - 84px;
+    callback mii-list-clicked(int);
+    callback mii-cat-clicked(int);
+    callback mii-cell-clicked(int, int);
+    callback mii-close();
+    callback mii-save();
+    in property <bool> mii-can-save;
 
     forward-focus: keys;
     keys := FocusScope {
@@ -902,6 +929,34 @@ export component AppWindow inherits Window {
         key-clicked(i) => { root.login-key-clicked(i); }
         submit => { root.login-submit(); }
         cancel => { root.login-cancel(); }
+    }
+
+    if root.mii-open: MiiEditor {
+        width: root.width;
+        height: root.height;
+        miis: root.mii-cards;
+        list-focus: root.mii-list-focus;
+        list-scroll: root.mii-list-scroll;
+        zone: root.mii-zone;
+        cats: root.mii-cats;
+        cat: root.mii-cat;
+        rows: root.mii-rows;
+        frow: root.mii-row;
+        rows-scroll: root.mii-rows-scroll;
+        preview: root.mii-preview;
+        has-preview: root.mii-has-preview;
+        busy: root.mii-busy;
+        title: root.mii-title;
+        status: root.mii-status;
+        notice: root.mii-notice;
+        error: root.mii-error;
+        confirm: root.mii-confirm;
+        list-clicked(i) => { root.mii-list-clicked(i); }
+        cat-clicked(i) => { root.mii-cat-clicked(i); }
+        cell-clicked(r, v) => { root.mii-cell-clicked(r, v); }
+        close => { root.mii-close(); }
+        save => { root.mii-save(); }
+        can-save: root.mii-can-save;
     }
 
     HintBar {

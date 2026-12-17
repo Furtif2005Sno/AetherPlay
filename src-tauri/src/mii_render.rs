@@ -66,6 +66,18 @@ const SKIN: [Rgb; 10] = [
     [1.0,0.827,0.678],[1.0,0.714,0.420],[0.871,0.475,0.259],[1.0,0.667,0.549],[0.678,0.318,0.161],
     [0.388,0.173,0.094],[1.0,0.745,0.647],[1.0,0.773,0.561],[0.549,0.235,0.137],[0.235,0.176,0.137],
 ];
+/// Favourite colours (red, orange, yellow, lime, green, blue, sky, pink,
+/// purple, brown, white, black).
+const FAVORITE: [Rgb; 12] = [
+    [0.824,0.118,0.078],[1.0,0.431,0.098],[1.0,0.847,0.125],[0.471,0.824,0.125],[0.0,0.471,0.188],[0.039,0.282,0.706],
+    [0.235,0.667,0.871],[0.961,0.353,0.490],[0.451,0.157,0.678],[0.282,0.220,0.094],[0.878,0.878,0.878],[0.094,0.094,0.078],
+];
+
+/// The editor's colour choices, as "#rrggbb": common, skin, favourite.
+pub fn palette() -> serde_json::Value {
+    let hex = |t: &[Rgb]| t.iter().map(|c| format!("#{:02x}{:02x}{:02x}", (c[0] * 255.0).round() as u8, (c[1] * 255.0).round() as u8, (c[2] * 255.0).round() as u8)).collect::<Vec<_>>();
+    serde_json::json!({ "common": hex(&COMMON), "skin": hex(&SKIN), "favorite": hex(&FAVORITE) })
+}
 const MOLE: Rgb = [0.071, 0.059, 0.059];
 /// Rotation (in 32nds of a turn) at which each eye / eyebrow type is level.
 const EYE_LEVEL: [u8; 60] = [3,4,4,4, 3,4,4,4, 3,4,4,4, 4,3,3,4, 4,4,3,3, 4,3,4,3, 3,4,3,4, 4,3,4,4, 4,3,3,3, 4,4,3,3, 3,4,4,3, 3,3,3,3, 3,3,3,3, 4,4,4,4, 3,4,4,3];

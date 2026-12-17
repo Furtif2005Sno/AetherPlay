@@ -22,6 +22,7 @@ mod roms;
 mod mii;
 mod mii_model;
 mod mii_render;
+mod mii_editor;
 mod netplay;
 mod pads;
 mod saves;

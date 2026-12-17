@@ -16,6 +16,7 @@ mod downloads;
 mod login;
 mod setup;
 mod sounds;
+mod mii;
 
 use pad::Action;
 use romm::{Api, Game, Platform};
@@ -154,6 +155,7 @@ struct App {
     login: login::State,
     ig: ingame::State,
     flt: filters::State,
+    mii: mii::State,
     /// The in-game menu's own window (over the game).
     pause: PauseWindow,
 }
@@ -664,6 +666,7 @@ impl App {
         self.render_updates();
         self.render_downloads();
         self.render_social();
+        self.render_mii();
         self.load_slides();
         self.update_backdrop();
         sync(&self.models.hints, self.hints());
@@ -674,6 +677,10 @@ impl App {
         let mut v = Vec::new();
         if self.login.open {
             self.login_hints(&mut v);
+            return v;
+        }
+        if self.mii.open {
+            self.mii_hints(&mut v);
             return v;
         }
         if let Some(d) = &self.upd.dialog {
@@ -1184,6 +1191,10 @@ impl App {
         if self.ingame_action(a) {
             return;
         }
+        // The Mii editor takes every button while it is open.
+        if self.mii_action(a) {
+            return;
+        }
         if self.login.open {
             self.login_action(a);
             return;
@@ -1437,6 +1448,13 @@ impl App {
     fn key(&mut self, text: &str) -> bool {
         if self.login.open {
             return self.login_text(text);
+        }
+        if self.mii_text(text) {
+            return true;
+        }
+        if self.mii.open && (text == "y" || text == "Y") {
+            self.action(Action::Y);
+            return true;
         }
         use slint::platform::Key;
         let k = |key: Key| SharedString::from(key) == text;
@@ -1718,6 +1736,7 @@ fn main() -> Result<(), slint::PlatformError> {
         login: login::State::default(),
         ig: ingame::State::default(),
         flt: filters::State::default(),
+        mii: mii::State::default(),
         pause: pause_win.clone_strong(),
     };
     if romm::app_fullscreen() {
@@ -1733,6 +1752,13 @@ fn main() -> Result<(), slint::PlatformError> {
     #[cfg(debug_assertions)]
     if let Ok(m) = std::env::var("AETHERPLAY_SIM_UPDATE") {
         app.sim_update(&m);
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var("AETHERPLAY_OPEN_MII").is_ok() {
+        rt().spawn(async {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            post(|app| app.mii_open());
+        });
     }
     APP.with(|a| *a.borrow_mut() = Some(app));
     #[cfg(debug_assertions)]
@@ -1807,6 +1833,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_login_field_clicked(move |i| with(Box::new(move |app| app.login_field(i as usize))));
     ui.on_login_key_clicked(move |i| with(Box::new(move |app| app.login_key(i as usize))));
     ui.on_login_submit(move || with(Box::new(|app| app.login_submit())));
+    ui.on_mii_list_clicked(move |i| with(Box::new(move |app| app.mii_list_clicked(i.max(0) as usize))));
+    ui.on_mii_cat_clicked(move |i| with(Box::new(move |app| app.mii_cat_clicked(i.max(0) as usize))));
+    ui.on_mii_cell_clicked(move |r, v| with(Box::new(move |app| app.mii_cell_clicked(r.max(0) as usize, v.max(0) as usize))));
+    ui.on_mii_close(move || with(Box::new(|app| app.mii_close_clicked())));
+    ui.on_mii_save(move || with(Box::new(|app| { app.mii_action(Action::Y); })));
     ui.on_setup_start(move || with(Box::new(|app| app.setup_start())));
     ui.on_setup_toggle(move |i| with(Box::new(move |app| app.setup_toggle(i as usize))));
     ui.on_setup_install(move || with(Box::new(|app| app.setup_install())));
