@@ -575,7 +575,8 @@ fn conflict_sync(app: &AppHandle, rom_id: u64, sent: &saves::Sent) -> Value {
 
 /// Installs what an emulator needs from the console's Firmware / BIOS files
 /// in RomM, when it does not have it yet: the PS3 system (`.PUP`) for RPCS3,
-/// the decryption keys (`prod.keys`, `title.keys`) for Eden/Eglantine.
+/// the decryption keys (`prod.keys`, `title.keys`) and the system firmware
+/// (`.zip` of NCA files) for Eden/Eglantine.
 async fn prepare_firmware(
     app: &AppHandle,
     client: &romm::Client,
@@ -588,7 +589,11 @@ async fn prepare_firmware(
     let Some(save_dir) = emu.save_dirs(exe, None, vars, save_overrides).into_iter().next() else { return Ok(()) };
     let rpcs3 = if emu.id == "rpcs3" { extras::rpcs3_root(&save_dir) } else { None };
     let keys = if emu.config_ini.is_empty() { None } else { switch_keys::keys_dir(&save_dir) };
-    if rpcs3.as_deref().is_none_or(extras::rpcs3_has_firmware) && keys.as_deref().is_none_or(switch_keys::has_keys) {
+    let system = keys.as_deref().and_then(switch_keys::firmware_dir);
+    if rpcs3.as_deref().is_none_or(extras::rpcs3_has_firmware)
+        && keys.as_deref().is_none_or(switch_keys::has_keys)
+        && system.as_deref().is_none_or(switch_keys::has_firmware)
+    {
         return Ok(());
     }
     let files = client.firmware(rom.platform_id).await?;
@@ -643,6 +648,23 @@ async fn prepare_firmware(
         }
         switch_keys::import(&prod_file, std::slice::from_ref(&dir))?;
         shell::log(app, &format!("clés Switch installées depuis RomM dans {}", dir.display()));
+    }
+
+    // System firmware of the game's console (Switch: .zip of NCA files,
+    // Switch 2: NCA + CNMT), from that console's Firmware / BIOS in RomM.
+    if let Some(dir) = system.filter(|d| !switch_keys::has_firmware(d)) {
+        let pick = switch_keys::pick_firmware(files.iter().map(|f| (f.file_name.as_str(), f.file_size_bytes)));
+        let Some(zip) = pick.and_then(|n| files.iter().find(|f| f.file_name == n)).cloned() else {
+            return Err(format!("pas de firmware : ajoute le .zip du firmware dans Firmware / BIOS de la console ({}) sur RomM", rom.platform_slug));
+        };
+        let name = zip.file_name.clone();
+        let file = fetch(zip, name.clone()).await?;
+        launch_state(app, rom.id, json!({ "status": "downloading", "stage": "firmware", "firmware": name }));
+        let to = dir.clone();
+        let n = tauri::async_runtime::spawn_blocking(move || switch_keys::install_firmware(&file, &to))
+            .await
+            .map_err(|e| e.to_string())??;
+        shell::log(app, &format!("firmware {} installé depuis RomM ({name}, {n} fichiers) dans {}", rom.platform_slug, dir.display()));
     }
     Ok(())
 }
@@ -919,19 +941,22 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
         .map_err(|e| fail("launch-failed", e))?;
 
     let vars = path_vars(&app).map_err(|e| fail("launch-failed", e))?;
+    // Switch (Eden, Eglantine and the rest of the family): an emulator without
+    // decryption keys or firmware gets those of another one here.
+    if !emu.config_ini.is_empty() {
+        share_switch(&app).await;
+    }
     // Firmware and keys stored in RomM (Firmware / BIOS tab of the console):
-    // PS3 system for RPCS3, Switch keys for Eden/Eglantine, installed once.
+    // PS3 system for RPCS3, Switch keys and firmware for Eden/Eglantine,
+    // installed once.
     if !offline
         && let Err(e) = prepare_firmware(&app, &client, &rom, emu, exe, &vars, &cfg.save_dirs).await
     {
         shell::log(&app, &format!("launch rom={rom_id}: firmware : {e}"));
     }
-    // Switch: an emulator without decryption keys gets those of another one here.
+    // Keys or firmware that just came from RomM: the other Switch emulators too.
     if !emu.config_ini.is_empty() {
-        let dirs: Vec<PathBuf> = switch_key_dirs(&app).into_iter().map(|(_, _, d)| d).collect();
-        for dir in switch_keys::share(&dirs) {
-            shell::log(&app, &format!("clés Switch copiées dans {}", dir.display()));
-        }
+        share_switch(&app).await;
     }
     // Updates/DLC shipped inside the game's folder (RomM: `update/`, `dlc/`).
     if multi
@@ -1781,6 +1806,37 @@ async fn import_save(app: AppHandle, id: String, path: String) -> Result<import:
 }
 
 /// Keys folders of the Switch emulators set up here: (id, name, folder).
+/// Switch emulators set up here (Eden, Eglantine…) without decryption keys
+/// get those of another one; without system firmware, that of another
+/// emulator of the same console.
+async fn share_switch(app: &AppHandle) {
+    let dirs: Vec<PathBuf> = switch_key_dirs(app).into_iter().map(|(_, _, d)| d).collect();
+    for dir in switch_keys::share(&dirs) {
+        shell::log(app, &format!("clés Switch copiées dans {}", dir.display()));
+    }
+    // Firmware only between emulators of the same console (Eden: Switch,
+    // Eglantine: Switch 2, each its own firmware).
+    let installed = switch_key_dirs(app);
+    let mut groups: HashMap<Vec<String>, Vec<PathBuf>> = HashMap::new();
+    for e in emulators::catalog().iter() {
+        if let Some((_, _, keys)) = installed.iter().find(|(id, _, _)| *id == e.id)
+            && let Some(dir) = switch_keys::firmware_dir(keys)
+        {
+            let mut platforms = e.platforms.clone();
+            platforms.sort();
+            groups.entry(platforms).or_default().push(dir);
+        }
+    }
+    let filled = tauri::async_runtime::spawn_blocking(move || {
+        groups.values().flat_map(|dirs| switch_keys::share_firmware(dirs)).collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    for dir in filled {
+        shell::log(app, &format!("firmware copié dans {}", dir.display()));
+    }
+}
+
 fn switch_key_dirs(app: &AppHandle) -> Vec<(String, String, PathBuf)> {
     let cfg = config::load(app);
     let Ok(vars) = path_vars(app) else { return Vec::new() };
