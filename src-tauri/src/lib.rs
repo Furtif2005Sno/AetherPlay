@@ -575,8 +575,8 @@ fn conflict_sync(app: &AppHandle, rom_id: u64, sent: &saves::Sent) -> Value {
 
 /// Installs what an emulator needs from the console's Firmware / BIOS files
 /// in RomM, when it does not have it yet: the PS3 system (`.PUP`) for RPCS3,
-/// the decryption keys (`prod.keys`, `title.keys`) and the system firmware
-/// (`.zip` of NCA files) for Eden/Eglantine.
+/// the decryption keys (`prod.keys`, `title.keys`, also when RomM's are
+/// newer) and the system firmware (`.zip` of NCA files) for Eden/Eglantine.
 async fn prepare_firmware(
     app: &AppHandle,
     client: &romm::Client,
@@ -591,8 +591,8 @@ async fn prepare_firmware(
     let keys = if emu.config_ini.is_empty() { None } else { switch_keys::keys_dir(&save_dir) };
     let system = keys.as_deref().and_then(switch_keys::firmware_dir);
     if rpcs3.as_deref().is_none_or(extras::rpcs3_has_firmware)
-        && keys.as_deref().is_none_or(switch_keys::has_keys)
-        && system.as_deref().is_none_or(switch_keys::has_firmware)
+        && keys.is_none()
+        && system.is_none()
     {
         return Ok(());
     }
@@ -638,25 +638,69 @@ async fn prepare_firmware(
         shell::log(app, &format!("firmware PS3 installé dans RPCS3 ({name})"));
     }
 
-    if let Some(dir) = keys.filter(|d| !switch_keys::has_keys(d)) {
-        let Some(prod) = named("prod.keys") else {
+    // Switch keys: installed when missing, replaced when RomM holds newer ones
+    // (dumped from a console on a newer system, needed by newer firmware).
+    if let Some(dir) = keys {
+        // Every prod.keys on RomM (names may vary: "prod.keys", "prod (2).keys"…):
+        // the newest generation wins.
+        let prods: Vec<romm::Firmware> = files
+            .iter()
+            .filter(|f| {
+                let l = f.file_name.to_lowercase();
+                l.ends_with(".keys") && l.contains("prod")
+            })
+            .cloned()
+            .collect();
+        if prods.is_empty() && !switch_keys::has_keys(&dir) {
             return Err("pas de clés Switch : ajoute prod.keys dans Firmware / BIOS de la Switch sur RomM".into());
-        };
-        let prod_file = fetch(prod, "prod.keys".into()).await?;
-        if let Some(title) = named("title.keys") {
-            fetch(title, "title.keys".into()).await?;
         }
-        switch_keys::import(&prod_file, std::slice::from_ref(&dir))?;
-        shell::log(app, &format!("clés Switch installées depuis RomM dans {}", dir.display()));
+        let mut best: Option<(Option<u32>, PathBuf)> = None;
+        for prod in prods {
+            let (id, name) = (prod.id, prod.file_name.clone());
+            let file = fetch(prod, format!("keys-{id}/prod.keys")).await?;
+            let generation = std::fs::read_to_string(&file).ok().and_then(|t| switch_keys::generation(&t));
+            shell::log(app, &format!("clés Switch sur RomM : {name} (génération {})", generation.map_or("?".into(), |g| format!("{g:x}"))));
+            if best.as_ref().is_none_or(|(g, _)| generation > *g) {
+                best = Some((generation, file));
+            }
+        }
+        if let Some((_, prod_file)) = best
+            && switch_keys::newer_than(&prod_file, &dir)
+        {
+            let title = files.iter().find(|f| {
+                let l = f.file_name.to_lowercase();
+                l.ends_with(".keys") && l.contains("title")
+            });
+            if let (Some(title), Some(folder)) = (title.cloned(), prod_file.parent()) {
+                let sub = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                fetch(title, format!("{sub}/title.keys")).await?;
+            }
+            let had = switch_keys::has_keys(&dir);
+            switch_keys::import(&prod_file, std::slice::from_ref(&dir))?;
+            let what = if had { "mises à jour (plus récentes)" } else { "installées" };
+            shell::log(app, &format!("clés Switch {what} depuis RomM dans {}", dir.display()));
+        }
     }
 
     // System firmware of the game's console (Switch: .zip of NCA files,
     // Switch 2: NCA + CNMT), from that console's Firmware / BIOS in RomM.
-    if let Some(dir) = system.filter(|d| !switch_keys::has_firmware(d)) {
+    // Installed when missing, replaced when the archive on RomM changes (one
+    // AetherPlay installed; a firmware installed by hand stays).
+    if let Some(dir) = system {
         let pick = switch_keys::pick_firmware(files.iter().map(|f| (f.file_name.as_str(), f.file_size_bytes)));
-        let Some(zip) = pick.and_then(|n| files.iter().find(|f| f.file_name == n)).cloned() else {
+        let zip = pick.and_then(|n| files.iter().find(|f| f.file_name == n)).cloned();
+        let present = switch_keys::has_firmware(&dir);
+        let ours = switch_keys::installed_by_us(&dir);
+        let Some(zip) = zip else {
+            if present {
+                return Ok(());
+            }
             return Err(format!("pas de firmware : ajoute le .zip du firmware dans Firmware / BIOS de la console ({}) sur RomM", rom.platform_slug));
         };
+        let id = format!("{} {}", zip.file_name, zip.file_size_bytes);
+        if present && ours.as_deref().is_none_or(|o| o == id) {
+            return Ok(());
+        }
         let name = zip.file_name.clone();
         let file = fetch(zip, name.clone()).await?;
         launch_state(app, rom.id, json!({ "status": "downloading", "stage": "firmware", "firmware": name }));
@@ -664,7 +708,9 @@ async fn prepare_firmware(
         let n = tauri::async_runtime::spawn_blocking(move || switch_keys::install_firmware(&file, &to))
             .await
             .map_err(|e| e.to_string())??;
-        shell::log(app, &format!("firmware {} installé depuis RomM ({name}, {n} fichiers) dans {}", rom.platform_slug, dir.display()));
+        switch_keys::mark_installed(&dir, &id);
+        let what = if present { "remplacé" } else { "installé" };
+        shell::log(app, &format!("firmware {} {what} depuis RomM ({name}, {n} fichiers) dans {}", rom.platform_slug, dir.display()));
     }
     Ok(())
 }

@@ -17,6 +17,27 @@ pub fn has_keys(dir: &Path) -> bool {
     dir.join("prod.keys").is_file()
 }
 
+/// Newest key generation of a prod.keys (highest `master_key_XX`, hex): keys
+/// dumped from a console on a newer system have more. None: no master key.
+pub fn generation(text: &str) -> Option<u32> {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .filter_map(|(k, _)| k.trim().strip_prefix("master_key_"))
+        .filter_map(|n| u32::from_str_radix(n, 16).ok())
+        .max()
+}
+
+/// Generation of the prod.keys in `dir` (None: none there).
+pub fn dir_generation(dir: &Path) -> Option<u32> {
+    generation(&std::fs::read_to_string(dir.join("prod.keys")).ok()?)
+}
+
+/// Whether the prod.keys file `src` is newer than the keys in `dir`.
+pub fn newer_than(src: &Path, dir: &Path) -> bool {
+    let Some(new) = std::fs::read_to_string(src).ok().and_then(|t| generation(&t)) else { return false };
+    dir_generation(dir).is_none_or(|old| new > old)
+}
+
 /// A keys file: `name = hex` lines, with the header key for prod.keys.
 fn looks_like_keys(text: &str, prod: bool) -> bool {
     let pairs = text
@@ -50,12 +71,13 @@ pub fn import(src: &Path, dirs: &[PathBuf]) -> Result<usize, String> {
     Ok(if title.is_some() { 2 } else { 1 })
 }
 
-/// Before a launch: folders of `dirs` without prod.keys get the keys of the
-/// first one that has them. Returns the folders filled.
+/// Before a launch: folders of `dirs` without prod.keys, or with older ones,
+/// get the newest keys among them. Returns the folders filled.
 pub fn share(dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let Some(from) = dirs.iter().find(|d| has_keys(d)) else { return Vec::new() };
+    let Some(from) = dirs.iter().filter(|d| has_keys(d)).max_by_key(|d| dir_generation(d)) else { return Vec::new() };
+    let best = dir_generation(from);
     let mut filled = Vec::new();
-    for dir in dirs.iter().filter(|d| !has_keys(d)) {
+    for dir in dirs.iter().filter(|d| !has_keys(d) || dir_generation(d) < best) {
         let ok = std::fs::create_dir_all(dir).is_ok()
             && FILES.iter().filter(|f| from.join(f).is_file()).all(|f| std::fs::copy(from.join(f), dir.join(f)).is_ok());
         if ok {
@@ -127,6 +149,21 @@ pub fn share_firmware(dirs: &[PathBuf]) -> Vec<PathBuf> {
     filled
 }
 
+/// What AetherPlay installed in a `registered` folder (`name size` of the
+/// archive), written beside it. None: nothing, or a firmware installed by
+/// hand, which AetherPlay then leaves alone.
+fn marker(dir: &Path) -> PathBuf {
+    dir.with_file_name("aetherplay-firmware.txt")
+}
+
+pub fn installed_by_us(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(marker(dir)).ok().map(|s| s.trim().to_string())
+}
+
+pub fn mark_installed(dir: &Path, id: &str) {
+    let _ = std::fs::write(marker(dir), id);
+}
+
 /// Installs a firmware archive (a `.zip` of `.nca` files, and `.cnmt` for the
 /// Switch 2, as dumped from the console) into `dir`, like the emulator's "Install firmware". Extracted
 /// beside it first, so a broken archive leaves `dir` as it was. Returns the
@@ -163,6 +200,14 @@ pub fn install_firmware(zip: &Path, dir: &Path) -> Result<usize, String> {
     };
     let res = names.and_then(|names| {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // The archive is whole: the previous firmware's files go first.
+        if let Ok(old) = std::fs::read_dir(dir) {
+            for e in old.filter_map(Result::ok) {
+                if is_firmware_file(&e.file_name().to_string_lossy()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
         for name in &names {
             let to = dir.join(name);
             if std::fs::rename(tmp.join(name), &to).is_err() {
@@ -201,6 +246,12 @@ mod tests {
         assert!(!has_firmware(&reg));
         let n = install_firmware(&make("fw.zip", &["Firmware 20/a.nca", "b.cnmt.nca", "c.cnmt", "notes.txt"]), &reg).unwrap();
         assert_eq!(n, 3);
+        mark_installed(&reg, "fw.zip 3");
+        assert_eq!(installed_by_us(&reg).as_deref(), Some("fw.zip 3"));
+        // A new archive replaces the old firmware's files.
+        assert_eq!(install_firmware(&make("fw2.zip", &["z.nca"]), &reg).unwrap(), 1);
+        assert!(reg.join("z.nca").is_file() && !reg.join("a.nca").exists() && !reg.join("c.cnmt").exists());
+        assert_eq!(install_firmware(&make("fw3.zip", &["Firmware 20/a.nca", "b.cnmt.nca", "c.cnmt"]), &reg).unwrap(), 3);
         assert!(has_firmware(&reg) && reg.join("a.nca").is_file() && reg.join("b.cnmt.nca").is_file());
         assert!(!reg.with_file_name("registered.aetherplay-tmp").exists());
         let other = firmware_dir(&root.join("eglantine/keys")).unwrap();
@@ -229,6 +280,15 @@ mod tests {
         assert_eq!(share(&[eden.clone(), eglantine.clone()]), vec![eden.clone()]);
         assert!(eden.join("prod.keys").is_file() && eden.join("title.keys").is_file());
         assert_eq!(keys_dir(Path::new("/a/eden/nand/user/save")), Some(PathBuf::from("/a/eden/keys")));
+        // Newer keys (one more master key) replace older ones, not the reverse.
+        assert_eq!(dir_generation(&eden), Some(0));
+        std::fs::write(src.join("new.keys"), "header_key = 00ff\nmaster_key_00 = ab\nmaster_key_15 = cd\nmaster_key_source = ef\n").unwrap();
+        assert!(newer_than(&src.join("new.keys"), &eden) && !newer_than(&src.join("prod.keys"), &eden));
+        import(&src.join("new.keys"), std::slice::from_ref(&eden)).unwrap();
+        assert_eq!(dir_generation(&eden), Some(0x15));
+        assert_eq!(share(&[eden.clone(), eglantine.clone()]), vec![eglantine.clone()]);
+        assert_eq!(dir_generation(&eglantine), Some(0x15));
+        assert!(share(&[eden.clone(), eglantine.clone()]).is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
