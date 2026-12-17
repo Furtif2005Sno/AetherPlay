@@ -4,6 +4,14 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.9
+
+Nouveauté : firmware et clés Switch automatiques.
+
+- Au lancement d'un jeu Switch (ou Switch 2), l'émulateur sans firmware reçoit celui de la console, pris dans Firmware / BIOS sur RomM (le .zip, quel que soit son nom). Il est remplacé quand celui de RomM change ; un firmware installé à la main n'est pas touché.
+- Les clés (prod.keys) les plus récentes de RomM remplacent des clés plus anciennes, dans Eden comme dans Eglantine.
+- Le firmware débloque les applis système d'Eden, comme l'éditeur de Mii (Outils › Launch Applet › Mii Editor).
+
 ## 1.0.8
 
 Corrections.
