@@ -4,6 +4,16 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.11
+
+Éditeur de Mii : souris, corps et RomM.
+
+- À la souris, l'éditeur affiche de vrais boutons (Annuler, Fermer, Copie, Supprimer) ; à la manette, rien ne change.
+- Les curseurs se règlent en glissant, à la molette ou avec − / +, et le Mii change en direct.
+- Le Mii en entier : un corps à sa taille et sa corpulence, et une caméra Tête / Buste / En pied qui glisse d'un plan à l'autre. On le fait tourner en glissant sur l'aperçu.
+- Annuler (Select) défait le dernier changement.
+- « Vers RomM » range tes Mii dans Firmware / BIOS de la Switch sur RomM, un fichier par Mii à son nom ; « Depuis RomM » les récupère.
+
 ## 1.0.10
 
 Nouveauté : l'éditeur de Mii.
