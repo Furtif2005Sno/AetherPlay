@@ -4,6 +4,15 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.10
+
+Nouveauté : l'éditeur de Mii.
+
+- Réglages › Switch › « Ouvrir l'éditeur de Mii » : crée, modifie et supprime tes Mii, à la manette comme à la souris.
+- Les Mii sont dessinés avec les graphismes de ton propre firmware Switch : coiffures, yeux, sourcils, bouche, nez, lunettes, barbes, rides et maquillage, avec une vignette pour chaque forme et la palette de couleurs officielle.
+- LT / RT tournent la tête ; un clavier à l'écran permet d'écrire le nom à la manette.
+- Y enregistre les Mii dans Eden ; ceux créés dans l'émulateur sont gardés. Ils sont pris en compte au prochain démarrage de l'émulateur.
+
 ## 1.0.9
 
 Nouveauté : firmware et clés Switch automatiques.
