@@ -4,6 +4,14 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.8
+
+Corrections.
+
+- L'affichage ne reste plus décalé quand une liste change de taille (filtres, rangées de l'accueil, recherche, fenêtre agrandie).
+- Commandes N64 : RT maintenu transforme A, B, X et Y en boutons C ; le schéma l'indique maintenant.
+- Le schéma des commandes précise que chaque jeu n'utilise qu'une partie des boutons.
+
 ## 1.0.7
 
 Correction.

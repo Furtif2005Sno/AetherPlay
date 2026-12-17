@@ -1,6 +1,6 @@
 [package]
 name = "aetherplay-ui"
-version = "1.0.7"
+version = "1.0.8"
 description = "AetherPlay v1 : interface native Slint"
 edition = "2024"
 
