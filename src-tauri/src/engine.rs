@@ -190,9 +190,11 @@ async fn call(app: AppHandle, name: &str, a: &Value) -> Result<Value, String> {
         "mii_new" => Ok(crate::mii_editor::new_mii(a["female"].as_bool().unwrap_or(false))),
         "mii_render" => {
             let values: Vec<u8> = serde_json::from_value(a["values"].clone()).unwrap_or_default();
-            crate::mii_editor::render(&app, a["mii"].clone(), a["size"].as_u64().unwrap_or(256), a["yaw"].as_f64().unwrap_or(0.0) as f32, opt("field"), values).await
+            crate::mii_editor::render(&app, a["mii"].clone(), a["size"].as_u64().unwrap_or(256), a["yaw"].as_f64().unwrap_or(0.0) as f32, a["cam"].as_u64().unwrap_or(0) as usize, opt("field"), values).await
         }
         "mii_save" => crate::mii_editor::save(&app, a["miis"].clone(), a["deleted"].clone()),
+        "mii_romm_push" => crate::mii_editor::romm_push(&app, a["miis"].clone()).await,
+        "mii_romm_pull" => crate::mii_editor::romm_pull(&app).await,
         "rom_download" => crate::downloads::start(app, a["romId"].as_u64().unwrap_or(0)).and_then(val),
         "rom_download_pause" => {
             crate::downloads::pause(a["romId"].as_u64().unwrap_or(0));

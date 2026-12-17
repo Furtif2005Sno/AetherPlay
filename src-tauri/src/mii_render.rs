@@ -462,12 +462,15 @@ struct Canvas {
     z: Vec<f32>,
     /// Turn of the head around its vertical axis: (sin, cos).
     yaw: (f32, f32),
+    /// Framing: model units seen from bottom to top, and the lowest one.
+    view: (f32, f32),
 }
 
 impl Canvas {
     /// Draws `mesh` scaled by `scale`, moved by `off`, mirrored if `flip`.
     fn draw(&mut self, mesh: &Mesh, paint: Paint, off: [f32; 3], scale: [f32; 3], flip: bool) {
-        let s = self.w as f32 / 100.0;
+        let s = self.h as f32 / self.view.0;
+        let bottom = self.view.1;
         let light = {
             let v = [0.3f32, 0.45, 0.85];
             let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -484,7 +487,7 @@ impl Canvas {
                 let x = if flip { -p[0] } else { p[0] };
                 let (x, y, z) = (x * scale[0] + off[0], p[1] * scale[1] + off[1], p[2] * scale[2] + off[2] - PIVOT);
                 let (x, z) = (x * cy + z * sy, -x * sy + z * cy);
-                [x * s + w as f32 / 2.0, h as f32 - (y * s + h as f32 * 0.12), z + PIVOT]
+                [x * s + w as f32 / 2.0, h as f32 - (y - bottom) * s, z + PIVOT]
             })
             .collect();
         for t in mesh.i.chunks_exact(3) {
@@ -590,10 +593,89 @@ pub fn render(model: &Model, m: &Mii, size: usize) -> Vec<u8> {
 
 /// The same, the head turned by `yaw` degrees (positive: to its left).
 pub fn render_turned(model: &Model, m: &Mii, size: usize, yaw: f32) -> Vec<u8> {
+    render_view(model, m, size, yaw, 0)
+}
+
+/// Camera framings, (units seen, lowest unit): the head alone, head and
+/// chest, the whole Mii. The head's chin is at 0, its top near 70.
+pub const VIEWS: [(f32, f32); 3] = [(100.0, -12.0), (140.0, -60.0), (192.0, -118.0)];
+
+/// A smooth rounded shape (superellipsoid) centred on `c`, half-sizes `r`;
+/// `e` < 1 is boxier; `taper` widens it towards the bottom; `tilt` leans it
+/// sideways (radians). Made here for the body: no firmware part.
+fn blob(c: [f32; 3], r: [f32; 3], e: f32, taper: f32, tilt: f32) -> Mesh {
+    use std::f32::consts::PI;
+    let (nu, nv) = (28usize, 18usize);
+    let sp = |w: f32, k: f32| w.signum() * w.abs().powf(k);
+    let (st, ct) = tilt.sin_cos();
+    let mut mesh = Mesh { p: Vec::new(), n: Vec::new(), uv: Vec::new(), i: Vec::new() };
+    for j in 0..=nv {
+        let v = -PI / 2.0 + PI * j as f32 / nv as f32;
+        for i in 0..=nu {
+            let u = -PI + 2.0 * PI * i as f32 / nu as f32;
+            let (x, y, z) = (sp(v.cos(), e) * sp(u.cos(), e), sp(v.sin(), e), sp(v.cos(), e) * sp(u.sin(), e));
+            let t = 1.0 - taper * y;
+            let (px, py, pz) = (x * r[0] * t, y * r[1], z * r[2] * t);
+            let (nx, ny, nz) = (sp(v.cos(), 2.0 - e) * sp(u.cos(), 2.0 - e) / r[0], sp(v.sin(), 2.0 - e) / r[1], sp(v.cos(), 2.0 - e) * sp(u.sin(), 2.0 - e) / r[2]);
+            mesh.p.push([c[0] + px * ct - py * st, c[1] + px * st + py * ct, c[2] + pz]);
+            mesh.n.push([nx * ct - ny * st, nx * st + ny * ct, nz]);
+            mesh.uv.push([0.0, 0.0]);
+        }
+    }
+    let row = nu + 1;
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = (j * row + i) as u16;
+            let b = a + 1;
+            let c2 = a + row as u16;
+            let d = c2 + 1;
+            mesh.i.extend_from_slice(&[a, c2, b, b, c2, d]);
+        }
+    }
+    mesh
+}
+
+/// The body under the head: our own simple shapes, as tall and as broad as
+/// the Mii's height and build say, the top in its favourite colour.
+fn draw_body(cv: &mut Canvas, m: &Mii) {
+    let bh = 0.8 + 0.45 * m.height as f32 / 127.0;
+    let bw = 0.75 + 0.6 * m.build as f32 / 127.0;
+    let skin = color(&SKIN, m.faceline_color);
+    let top = color(&FAVORITE, m.favorite_color);
+    let pants: Rgb = [0.21, 0.23, 0.3];
+    let shoes: Rgb = [0.12, 0.12, 0.15];
+    let one = [1.0; 3];
+    let mut part = |mesh: Mesh, c: Rgb| cv.draw(&mesh, Paint::Solid(c), [0.0; 3], one, false);
+    part(blob([0.0, -3.0, 1.0], [6.5, 6.0, 6.5], 1.0, 0.0, 0.0), skin);
+    let th = 22.0 * bh;
+    let ty = -5.0 - th;
+    let tw = 15.0 * bw;
+    part(blob([0.0, ty, 2.0], [tw, th, 10.5 * bw], 0.55, 0.18, 0.0), top);
+    let hip = ty - th;
+    let lh = 18.0 * bh;
+    let lx = 6.8 * bw.max(0.9);
+    for sx in [-1.0f32, 1.0] {
+        part(blob([sx * lx, hip - lh + 5.0, 2.0], [6.4 * bw.max(0.85), lh, 6.8], 0.9, 0.0, 0.0), pants);
+        part(blob([sx * lx, hip - 2.0 * lh + 4.0, 5.0], [6.6, 4.2, 9.5], 0.8, 0.0, 0.0), shoes);
+        let ah = 17.0 * bh;
+        let sh = [sx * (tw + 2.5), -11.0];
+        let tilt = sx * 0.14;
+        part(blob([sh[0] + sx * ah * tilt.sin().abs(), sh[1] - ah * tilt.cos(), 2.0], [5.0 * bw.max(0.9), ah, 5.2], 0.9, 0.0, tilt), top);
+        part(blob([sh[0] + sx * 2.0 * ah * tilt.sin().abs(), sh[1] - 2.0 * ah * tilt.cos() - 1.0, 3.0], [5.4, 5.6, 5.4], 1.0, 0.0, 0.0), skin);
+    }
+}
+
+/// The Mii seen through camera `cam` (0 head, 1 chest, 2 whole), turned by
+/// `yaw` degrees. The head alone (cam 0) has no body, as before.
+pub fn render_view(model: &Model, m: &Mii, size: usize, yaw: f32, cam: usize) -> Vec<u8> {
     let ss = 2; // drawn twice as large, then averaged: smooth edges
     let (w, h) = (size * ss, size * ss);
     let yaw = yaw.to_radians().sin_cos();
-    let mut cv = Canvas { w, h, px: vec![[0.0; 4]; w * h], z: vec![f32::MIN; w * h], yaw };
+    let view = VIEWS[cam.min(2)];
+    let mut cv = Canvas { w, h, px: vec![[0.0; 4]; w * h], z: vec![f32::MIN; w * h], yaw, view };
+    if cam > 0 {
+        draw_body(&mut cv, m);
+    }
     let fl = m.faceline_type as usize;
     let [hair_at, nose_at, beard_at] = model.faceline_points(fl).unwrap_or([[0.0; 3], [0.0, 24.5, 26.0], [0.0; 3]]);
     let skin = color(&SKIN, m.faceline_color);
@@ -662,8 +744,8 @@ pub fn render_turned(model: &Model, m: &Mii, size: usize, yaw: f32) -> Vec<u8> {
 }
 
 /// The same, as a PNG file's bytes.
-pub fn render_png(model: &Model, m: &Mii, size: usize, yaw: f32) -> Result<Vec<u8>, String> {
-    let rgba = render_turned(model, m, size, yaw);
+pub fn render_png(model: &Model, m: &Mii, size: usize, yaw: f32, cam: usize) -> Result<Vec<u8>, String> {
+    let rgba = render_view(model, m, size, yaw, cam);
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, size as u32, size as u32);
@@ -744,7 +826,16 @@ mod tests {
         for (name, m, yaw) in [("aetherplay", &a, 0.0), ("test", &b, 0.0), ("barbu", &c, 0.0), ("peint", &d, 0.0), ("maquillage", &e, 0.0),
             ("barbu-30", &c, 30.0), ("aetherplay-60", &a, -60.0), ("peint-90", &d, 90.0)]
         {
-            std::fs::write(out.join(format!("{name}.png")), render_png(&model, m, 256, yaw).unwrap()).unwrap();
+            std::fs::write(out.join(format!("{name}.png")), render_png(&model, m, 256, yaw, 0).unwrap()).unwrap();
+        }
+        let mut big = a.clone();
+        big.height = 127;
+        big.build = 120;
+        let mut small = b.clone();
+        small.height = 0;
+        small.build = 10;
+        for (name, m, yaw, cam) in [("corps", &a, 0.0, 2), ("corps-grand", &big, 0.0, 2), ("corps-petit", &small, 0.0, 2), ("buste", &c, 0.0, 1), ("corps-30", &d, 30.0, 2), ("corps-90", &e, 90.0, 2)] {
+            std::fs::write(out.join(format!("{name}.png")), render_png(&model, m, 384, yaw, cam).unwrap()).unwrap();
         }
     }
 }

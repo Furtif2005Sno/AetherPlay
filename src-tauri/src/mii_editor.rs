@@ -80,7 +80,7 @@ pub fn new_mii(female: bool) -> Value {
 
 /// PNGs (base64) of `mii` drawn `size` px wide; with `field`, once per value
 /// of `values`, that feature set to it (the editor's thumbnails).
-pub async fn render(app: &AppHandle, mii: Value, size: u64, yaw: f32, field: Option<String>, values: Vec<u8>) -> Result<Value, String> {
+pub async fn render(app: &AppHandle, mii: Value, size: u64, yaw: f32, cam: usize, field: Option<String>, values: Vec<u8>) -> Result<Value, String> {
     let model = model(app)?;
     let base: Mii = serde_json::from_value(mii).map_err(|e| e.to_string())?;
     let size = size.clamp(32, 512) as usize;
@@ -99,7 +99,7 @@ pub async fn render(app: &AppHandle, mii: Value, size: u64, yaw: f32, field: Opt
         let b64 = base64::engine::general_purpose::STANDARD;
         variants
             .iter()
-            .map(|m| mii_render::render_png(&model, m, size, yaw).map(|p| b64.encode(p)))
+            .map(|m| mii_render::render_png(&model, m, size, yaw, cam).map(|p| b64.encode(p)))
             .collect::<Result<Vec<_>, _>>()
             .map(|v| json!(v))
     })
@@ -139,4 +139,107 @@ pub fn save(app: &AppHandle, miis: Value, deleted: Value) -> Result<Value, Strin
         return Err("aucun émulateur Switch installé".into());
     }
     Ok(json!(written))
+}
+
+/// Extension of a Mii on RomM: its 68-byte Switch record (StoreData).
+const MII_EXT: &str = ".mii";
+
+/// The Switch platform on RomM and its Mii files: (platform id, [(file, Mii)]).
+async fn romm_miis(client: &crate::romm::Client) -> Result<(u64, Vec<(crate::romm::Firmware, Mii)>), String> {
+    let platforms = client.platforms().await?;
+    let id = platforms
+        .iter()
+        .find(|p| p["slug"].as_str() == Some("switch"))
+        .and_then(|p| p["id"].as_u64())
+        .ok_or("RomM n'a pas de plateforme Switch")?;
+    let mut out = Vec::new();
+    for fw in client.firmware(id).await? {
+        if !fw.file_name.to_lowercase().ends_with(MII_EXT) || fw.file_size_bytes > 4096 {
+            continue;
+        }
+        if let Ok(m) = client.firmware_content(&fw).await.and_then(|b| Mii::from_store(&b)) {
+            out.push((fw, m));
+        }
+    }
+    Ok((id, out))
+}
+
+/// A file name from a Mii's name: no character Windows refuses, never empty.
+fn file_name(name: &str, taken: &[String]) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .collect();
+    let base = match clean.trim().trim_end_matches('.') {
+        "" => "Mii".to_string(),
+        t => t.to_string(),
+    };
+    let mut n = format!("{base}{MII_EXT}");
+    let mut i = 2;
+    while taken.iter().any(|t| t.eq_ignore_ascii_case(&n)) {
+        n = format!("{base} ({i}){MII_EXT}");
+        i += 1;
+    }
+    n
+}
+
+/// Sends `miis` to the Switch's Firmware / BIOS on RomM, one file per Mii
+/// named after it. The copy of a Mii already there (same id, or same file
+/// name) is replaced; other files stay. Returns how many were sent.
+pub async fn romm_push(app: &AppHandle, miis: Value) -> Result<Value, String> {
+    let miis: Vec<Mii> = serde_json::from_value(miis).map_err(|e| e.to_string())?;
+    for m in &miis {
+        if let Some(p) = m.problem() {
+            return Err(format!("{} : {p}", m.name));
+        }
+    }
+    let client = crate::client(app)?;
+    let (platform, there) = romm_miis(&client).await?;
+    let mut names: Vec<String> = Vec::new();
+    let mut files = Vec::new();
+    for m in &miis {
+        let n = file_name(&m.name, &names);
+        names.push(n.clone());
+        files.push((n, m.to_store()?.to_vec()));
+    }
+    let all = client.firmware(platform).await?;
+    let mut old: Vec<u64> = there
+        .iter()
+        .filter(|(_, m)| miis.iter().any(|x| x.create_id == m.create_id))
+        .map(|(f, _)| f.id)
+        .collect();
+    old.extend(all.iter().filter(|f| names.iter().any(|n| n.eq_ignore_ascii_case(&f.file_name))).map(|f| f.id));
+    old.sort_unstable();
+    old.dedup();
+    client.delete_firmware(&old).await?;
+    let sent = files.len();
+    client.upload_firmware(platform, files).await?;
+    Ok(json!({ "sent": sent }))
+}
+
+/// The Miis kept on RomM (Switch, Firmware / BIOS), for the editor to add.
+pub async fn romm_pull(app: &AppHandle) -> Result<Value, String> {
+    let client = crate::client(app)?;
+    let (_, there) = romm_miis(&client).await?;
+    let mut miis: Vec<Mii> = Vec::new();
+    for (_, m) in there {
+        if !miis.iter().any(|x| x.create_id == m.create_id) {
+            miis.push(m);
+        }
+    }
+    Ok(json!({ "miis": miis }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names() {
+        assert_eq!(file_name("Léa", &[]), "Léa.mii");
+        assert_eq!(file_name("a/b:c", &[]), "a_b_c.mii");
+        assert_eq!(file_name("  ", &[]), "Mii.mii");
+        assert_eq!(file_name("Lea", &["lea.mii".into()]), "Lea (2).mii");
+        assert_eq!(file_name("Lea", &["Lea.mii".into(), "Lea (2).mii".into()]), "Lea (3).mii");
+    }
 }

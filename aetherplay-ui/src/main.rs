@@ -1833,13 +1833,24 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_login_field_clicked(move |i| with(Box::new(move |app| app.login_field(i as usize))));
     ui.on_login_key_clicked(move |i| with(Box::new(move |app| app.login_key(i as usize))));
     ui.on_login_submit(move || with(Box::new(|app| app.login_submit())));
-    ui.on_mii_list_clicked(move |i| with(Box::new(move |app| app.mii_list_clicked(i.max(0) as usize))));
-    ui.on_mii_cat_clicked(move |i| with(Box::new(move |app| app.mii_cat_clicked(i.max(0) as usize))));
-    ui.on_mii_cell_clicked(move |r, v| with(Box::new(move |app| app.mii_cell_clicked(r.max(0) as usize, v.max(0) as usize))));
+    // Every click leaves the editor in mouse mode (after the action, which
+    // may go through the controller path).
+    ui.on_mii_list_clicked(move |i| with(Box::new(move |app| { app.mii_list_clicked(i.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_cat_clicked(move |i| with(Box::new(move |app| { app.mii_cat_clicked(i.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_cell_clicked(move |r, v| with(Box::new(move |app| { app.mii_cell_clicked(r.max(0) as usize, v.max(0) as usize); app.mii_clicked(); })));
     ui.on_mii_close(move || with(Box::new(|app| app.mii_close_clicked())));
-    ui.on_mii_turn(move |d| with(Box::new(move |app| app.mii_turn(d))));
-    ui.on_mii_kb_clicked(move |i| with(Box::new(move |app| app.mii_kb_clicked(i.max(0) as usize))));
-    ui.on_mii_save(move || with(Box::new(|app| { app.mii_action(Action::Y); })));
+    ui.on_mii_turn(move |d| with(Box::new(move |app| { app.mii_turn(d); app.mii_clicked(); })));
+    ui.on_mii_kb_clicked(move |i| with(Box::new(move |app| { app.mii_kb_clicked(i.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_save(move || with(Box::new(|app| { app.mii_action(Action::Y); app.mii_clicked(); })));
+    ui.on_mii_romm_push(move || with(Box::new(|app| { app.mii_romm_push(); app.mii_clicked(); })));
+    ui.on_mii_romm_pull(move || with(Box::new(|app| { app.mii_romm_pull(); app.mii_clicked(); })));
+    ui.on_mii_set_cam(move |c| with(Box::new(move |app| { app.mii_cam(c.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_zoom_step(move |d| with(Box::new(move |app| { app.mii_zoom(d); app.mii_clicked(); })));
+    ui.on_mii_drag(move |dx, p| with(Box::new(move |app| { app.mii_drag(dx, p); app.mii_clicked(); })));
+    ui.on_mii_undo(move || with(Box::new(|app| { app.mii_undo(); app.mii_clicked(); })));
+    ui.on_mii_duplicate(move |i| with(Box::new(move |app| { app.mii_duplicate(i.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_confirm_answer(move |i| with(Box::new(move |app| { app.mii_confirm_answer(i.max(0) as usize); app.mii_clicked(); })));
+    ui.on_mii_delete(move |i| with(Box::new(move |app| { app.mii_delete_ask(i.max(0) as usize); app.mii_clicked(); })));
     ui.on_setup_start(move || with(Box::new(|app| app.setup_start())));
     ui.on_setup_toggle(move |i| with(Box::new(move |app| app.setup_toggle(i as usize))));
     ui.on_setup_install(move || with(Box::new(|app| app.setup_install())));

@@ -307,6 +307,23 @@ export component AppWindow inherits Window {
     in property <int> mii-kb-focus;
     callback mii-kb-clicked(int);
     in property <bool> mii-can-save;
+    in property <bool> mii-romm-busy;
+    in property <int> mii-cam;
+    in property <float> mii-zoom: 1;
+    in property <float> mii-zoom-top;
+    in property <bool> mii-zoom-anim;
+    in property <bool> mii-mouse;
+    in property <bool> mii-can-undo;
+    callback mii-set-cam(int);
+    callback mii-zoom-step(int);
+    callback mii-drag(length, bool);
+    callback mii-undo();
+    callback mii-duplicate(int);
+    callback mii-delete(int);
+    in property <[string]> mii-confirm-labels;
+    callback mii-confirm-answer(int);
+    callback mii-romm-push();
+    callback mii-romm-pull();
 
     forward-focus: keys;
     keys := FocusScope {
@@ -967,11 +984,30 @@ export component AppWindow inherits Window {
         kb-focus: root.mii-kb-focus;
         kb-clicked(i) => { root.mii-kb-clicked(i); }
         can-save: root.mii-can-save;
+        romm-busy: root.mii-romm-busy;
+        cam: root.mii-cam;
+        zoom: root.mii-zoom;
+        zoom-top: root.mii-zoom-top;
+        zoom-anim: root.mii-zoom-anim;
+        mouse: root.mii-mouse;
+        can-undo: root.mii-can-undo;
+        set-cam(c) => { root.mii-set-cam(c); }
+        zoom-step(d) => { root.mii-zoom-step(d); }
+        drag(dx, p) => { root.mii-drag(dx, p); }
+        undo => { root.mii-undo(); }
+        duplicate(i) => { root.mii-duplicate(i); }
+        delete-mii(i) => { root.mii-delete(i); }
+        confirm-labels: root.mii-confirm-labels;
+        confirm-answer(i) => { root.mii-confirm-answer(i); }
+        romm-push => { root.mii-romm-push(); }
+        romm-pull => { root.mii-romm-pull(); }
     }
 
     HintBar {
         y: parent.height - self.height;
         hints: root.hints;
+        // the Mii editor shows buttons instead in mouse mode
+        visible: root.hints.length > 0;
     }
 
     if root.show-stats: Rectangle {

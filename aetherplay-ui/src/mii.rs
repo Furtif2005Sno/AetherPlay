@@ -106,6 +106,11 @@ const LIST_PITCH: f32 = 76.0;
 const THUMB: u64 = 96;
 const PREVIEW: u64 = 420;
 const NAME_MAX: usize = 10;
+/// Camera framings of the renderer (units seen, lowest unit): head, chest,
+/// whole Mii. Same values as the engine's VIEWS.
+const VIEWS: [(f32, f32); 3] = [(100.0, -12.0), (140.0, -60.0), (192.0, -118.0)];
+/// How long the camera glides from one framing to the next.
+const CAM_MS: u64 = 420;
 
 enum Confirm {
     Delete(usize),
@@ -137,6 +142,8 @@ pub struct State {
     error: String,
     confirm: Option<Confirm>,
     saving: bool,
+    /// A RomM transfer is under way.
+    romm_busy: bool,
     /// Head turn of the preview, in degrees.
     yaw: i32,
     /// On-screen keyboard open: the focused key.
@@ -145,13 +152,48 @@ pub struct State {
     /// Shape or colour under the cursor of a grid, not chosen yet:
     /// (category, setting, value). A chooses it; leaving the setting drops it.
     cursor: Option<(usize, usize, usize)>,
+    /// Camera: 0 head, 1 chest, 2 whole Mii.
+    cam: usize,
+    /// Camera shown while it glides to `cam`: (from, glide over).
+    cam_from: Option<(usize, bool)>,
+    /// Category the camera was last set for (it follows the category).
+    cam_cat: Option<usize>,
+    /// Preview being dragged: (yaw when the drag began).
+    drag_yaw: Option<i32>,
+    /// The mouse was used last (clickable buttons shown, no focus frames).
+    pub mouse: bool,
+    cursor_at: (i32, i32),
+    /// Changes that can be undone: (Mii, field, value before).
+    undo: Vec<(usize, String, Value)>,
 }
 
 /// Cache key of a drawing: the name is not drawn.
-fn key(m: &Value, size: u64, yaw: i32) -> String {
+fn key(m: &Value, size: u64, yaw: i32, cam: usize) -> String {
     let mut m = m.clone();
     m["name"] = json!("");
-    format!("{size}:{yaw}:{m}")
+    format!("{size}:{yaw}:{cam}:{m}")
+}
+
+/// Where the cursor is on the screen (Windows), to notice the mouse moving.
+fn cursor_pos() -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Point {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetCursorPos(p: *mut Point) -> i32;
+        }
+        let mut p = Point { x: 0, y: 0 };
+        // SAFETY: writes into the local point only.
+        if unsafe { GetCursorPos(&mut p) } != 0 {
+            return Some((p.x, p.y));
+        }
+    }
+    None
 }
 
 /// On-screen keyboard for the name: rows of 10 keys, then Maj, Espace,
@@ -185,6 +227,7 @@ fn call(name: &'static str, args: Value, then: impl FnOnce(&mut App, Result<Valu
 
 impl App {
     pub fn mii_open(&mut self) {
+        Self::mii_watch_mouse();
         let m = &mut self.mii;
         m.open = true;
         m.zone = 0;
@@ -234,6 +277,134 @@ impl App {
         });
     }
 
+    /// While the editor is open, a moving mouse switches to mouse mode.
+    fn mii_watch_mouse() {
+        slint::Timer::single_shot(std::time::Duration::from_millis(150), || {
+            post(|app| {
+                if !app.mii.open {
+                    return;
+                }
+                if let Some(p) = cursor_pos() {
+                    let (a, b) = app.mii.cursor_at;
+                    if (a, b) != (0, 0) && ((p.0 - a).abs() > 3 || (p.1 - b).abs() > 3) {
+                        app.mii.mouse = true;
+                    }
+                    app.mii.cursor_at = p;
+                }
+                Self::mii_watch_mouse();
+            });
+        });
+    }
+
+    /// A click in the editor: mouse mode.
+    pub fn mii_clicked(&mut self) {
+        self.mii.mouse = true;
+    }
+
+    /// Camera to framing `c`: the picture shown glides there, then the new
+    /// drawing takes its place.
+    pub fn mii_cam(&mut self, c: usize) {
+        let c = c.min(2);
+        if c == self.mii.cam || self.mii.sel.is_none() {
+            return;
+        }
+        let from = self.mii.cam_from.map(|(f, _)| f).unwrap_or(self.mii.cam);
+        self.mii.cam = c;
+        if from == c {
+            self.mii.cam_from = None;
+            return;
+        }
+        self.mii.cam_from = Some((from, false));
+        slint::Timer::single_shot(std::time::Duration::from_millis(CAM_MS), move || {
+            post(move |app| {
+                if let Some((f, _)) = app.mii.cam_from
+                    && app.mii.cam == c
+                {
+                    app.mii.cam_from = Some((f, true));
+                }
+            })
+        });
+    }
+
+    pub fn mii_zoom(&mut self, d: i32) {
+        let c = (self.mii.cam as i32 + d).clamp(0, 2) as usize;
+        self.mii_cam(c);
+    }
+
+    /// Preview dragged by `dx` pixels since the press: turns the Mii.
+    pub fn mii_drag(&mut self, dx: f32, pressed: bool) {
+        if self.mii.sel.is_none() {
+            return;
+        }
+        if !pressed {
+            self.mii.drag_yaw = None;
+            return;
+        }
+        let start = *self.mii.drag_yaw.get_or_insert(self.mii.yaw);
+        let y = start + ((dx / 3.0 / 15.0).round() as i32) * 15;
+        let y = (y + 180).rem_euclid(360) - 180;
+        self.mii.yaw = if y == -180 { 180 } else { y };
+    }
+
+    /// The buttons of the question asked, and the controller button each stands for.
+    fn mii_confirm_buttons(&self) -> Vec<(&'static str, Action)> {
+        match self.mii.confirm {
+            Some(Confirm::Delete(_)) => vec![("Supprimer", Action::A), ("Annuler", Action::B)],
+            Some(Confirm::Quit) => vec![("Enregistrer et quitter", Action::A), ("Quitter sans enregistrer", Action::X), ("Annuler", Action::B)],
+            None => Vec::new(),
+        }
+    }
+
+    pub fn mii_confirm_answer(&mut self, i: usize) {
+        if let Some(&(_, a)) = self.mii_confirm_buttons().get(i) {
+            self.mii_action(a);
+        }
+    }
+
+    /// Asks before deleting Mii `i` (A / B, or the buttons of the message).
+    pub fn mii_delete_ask(&mut self, i: usize) {
+        if i < self.mii.miis.len() {
+            self.mii.list_focus = i + 1;
+            self.mii.zone = 0;
+            self.mii.confirm = Some(Confirm::Delete(i));
+        }
+    }
+
+    /// Takes back the last change.
+    pub fn mii_undo(&mut self) {
+        let Some((i, f, v)) = self.mii.undo.pop() else {
+            self.mii.notice = "Rien à annuler.".into();
+            return;
+        };
+        if let Some(m) = self.mii.miis.get_mut(i) {
+            m[f.as_str()] = v;
+            self.mii.dirty[i] = true;
+            self.mii.notice.clear();
+        }
+    }
+
+    /// A copy of Mii `i`, with an id of its own, added after the others.
+    pub fn mii_duplicate(&mut self, i: usize) {
+        if !self.mii.loaded || self.mii.miis.len() >= 99 {
+            return;
+        }
+        let Some(src) = self.mii.miis.get(i).cloned() else { return };
+        call("mii_new", json!({ "female": false }), move |app, r| {
+            let Ok(mut fresh) = r else { return };
+            let id = fresh["create_id"].clone();
+            fresh = src;
+            fresh["create_id"] = id;
+            let name: String = fresh["name"].as_str().unwrap_or("Mii").chars().take(NAME_MAX - 2).collect();
+            fresh["name"] = json!(format!("{name} 2"));
+            let m = &mut app.mii;
+            m.miis.push(fresh);
+            m.dirty.push(true);
+            let n = m.miis.len();
+            m.list_focus = n;
+            app.mii_select(n - 1);
+        });
+    }
+
     fn mii_close(&mut self) {
         self.mii.open = false;
         self.mii.confirm = None;
@@ -256,6 +427,13 @@ impl App {
         if let Some(m) = self.mii.miis.get_mut(i)
             && m[field] != v
         {
+            // One undo step per run of changes to the same setting (a slider drag).
+            if self.mii.undo.last().is_none_or(|(j, f, _)| *j != i || f != field) {
+                self.mii.undo.push((i, field.to_string(), m[field].clone()));
+                if self.mii.undo.len() > 200 {
+                    self.mii.undo.remove(0);
+                }
+            }
             m[field] = v;
             self.mii.dirty[i] = true;
             self.mii.notice.clear();
@@ -345,6 +523,7 @@ impl App {
             return;
         }
         self.mii.sel = Some(i);
+        self.mii.cam_from = None;
         self.mii.kb = None;
         self.mii.cursor = None;
         self.mii.list_focus = i + 1;
@@ -399,9 +578,80 @@ impl App {
         });
     }
 
+    /// Sends every Mii of the editor to RomM (Switch, Firmware / BIOS).
+    pub fn mii_romm_push(&mut self) {
+        if self.mii.romm_busy || !self.mii.loaded {
+            return;
+        }
+        if self.mii.miis.is_empty() {
+            self.mii.error = "Aucun Mii à envoyer.".into();
+            return;
+        }
+        self.mii.romm_busy = true;
+        self.mii.error.clear();
+        self.mii.notice = "Envoi des Mii sur RomM…".into();
+        call("mii_romm_push", json!({ "miis": self.mii.miis }), |app, r| {
+            let m = &mut app.mii;
+            m.romm_busy = false;
+            match r {
+                Ok(v) => {
+                    let n = v["sent"].as_u64().unwrap_or(0);
+                    m.notice = format!("{n} Mii envoyé{} sur RomM (Switch › Firmware / BIOS).", if n > 1 { "s" } else { "" });
+                }
+                Err(e) => {
+                    m.notice.clear();
+                    m.error = format!("RomM : {e}");
+                }
+            }
+        });
+    }
+
+    /// Adds the Miis kept on RomM that the editor does not have yet.
+    pub fn mii_romm_pull(&mut self) {
+        if self.mii.romm_busy || !self.mii.loaded {
+            return;
+        }
+        self.mii.romm_busy = true;
+        self.mii.error.clear();
+        self.mii.notice = "Récupération des Mii depuis RomM…".into();
+        call("mii_romm_pull", json!({}), |app, r| {
+            let m = &mut app.mii;
+            m.romm_busy = false;
+            match r {
+                Ok(v) => {
+                    let mut added = 0;
+                    for x in v["miis"].as_array().into_iter().flatten() {
+                        if m.miis.len() >= 99 {
+                            break;
+                        }
+                        if !m.miis.iter().any(|y| y["create_id"] == x["create_id"]) {
+                            m.miis.push(x.clone());
+                            m.dirty.push(true);
+                            added += 1;
+                        }
+                    }
+                    m.notice = match added {
+                        0 => "Rien de nouveau sur RomM.".into(),
+                        n => format!("{n} Mii récupéré{} : Enregistrer (Y) pour les mettre dans l'émulateur.", if n > 1 { "s" } else { "" }),
+                    };
+                }
+                Err(e) => {
+                    m.notice.clear();
+                    m.error = format!("RomM : {e}");
+                }
+            }
+        });
+    }
+
     fn mii_delete(&mut self, i: usize) {
         if i >= self.mii.miis.len() {
             return;
+        }
+        self.mii.undo.retain(|(j, ..)| *j != i);
+        for u in self.mii.undo.iter_mut() {
+            if u.0 > i {
+                u.0 -= 1;
+            }
         }
         let m = self.mii.miis.remove(i);
         self.mii.dirty.remove(i);
@@ -474,6 +724,7 @@ impl App {
         if !self.mii.open {
             return false;
         }
+        self.mii.mouse = false;
         if let Some(c) = self.mii.confirm.take() {
             match (c, a) {
                 (Confirm::Delete(i), Action::A) => self.mii_delete(i),
@@ -499,6 +750,14 @@ impl App {
             self.mii_save();
             return true;
         }
+        if a == Action::Start && self.mii.sel.is_some() {
+            self.mii_cam((self.mii.cam + 1) % 3);
+            return true;
+        }
+        if a == Action::Select && self.mii.sel.is_some() {
+            self.mii_undo();
+            return true;
+        }
         if matches!(a, Action::Lt | Action::Rt) {
             self.mii_turn(if a == Action::Lt { -1 } else { 1 });
             return true;
@@ -517,6 +776,8 @@ impl App {
                     }
                 }
                 Action::X if self.mii.list_focus > 0 => self.mii.confirm = Some(Confirm::Delete(self.mii.list_focus - 1)),
+                Action::Lb => self.mii_romm_pull(),
+                Action::Rb => self.mii_romm_push(),
                 Action::B => {
                     if self.mii.dirty.iter().any(|d| *d) || !self.mii.deleted.is_empty() {
                         self.mii.confirm = Some(Confirm::Quit);
@@ -654,13 +915,13 @@ impl App {
     }
 
     /// Asks the engine for a drawing not made yet.
-    fn mii_want(&mut self, m: &Value, size: u64, yaw: i32) {
-        let k = key(m, size, yaw);
+    fn mii_want(&mut self, m: &Value, size: u64, yaw: i32, cam: usize) {
+        let k = key(m, size, yaw, cam);
         if self.mii.heads.contains_key(&k) || self.mii.pending.contains(&k) || !self.mii.loaded {
             return;
         }
         self.mii.pending.insert(k.clone());
-        call("mii_render", json!({ "mii": m, "size": size, "yaw": yaw }), move |app, r| {
+        call("mii_render", json!({ "mii": m, "size": size, "yaw": yaw, "cam": cam }), move |app, r| {
             app.mii.pending.remove(&k);
             match r {
                 Ok(v) => {
@@ -766,6 +1027,9 @@ impl App {
 
     pub fn mii_hints(&self, v: &mut Vec<Hint>) {
         let h = |b: &str, l: &str| Hint { button: b.into(), label: l.into() };
+        if self.mii.mouse && self.mii.kb.is_none() {
+            return;
+        }
         if self.mii.kb.is_some() {
             v.push(h("A", "Écrire"));
             v.push(h("X", "Effacer"));
@@ -786,12 +1050,16 @@ impl App {
                 if self.mii.list_focus > 0 {
                     v.push(h("X", "Supprimer"));
                 }
+                v.push(h("LB", "Depuis RomM"));
+                v.push(h("RB", "Vers RomM"));
                 v.push(h("Y", "Enregistrer"));
                 v.push(h("B", "Fermer"));
             }
             1 => {
                 v.push(h("A", "Choisir"));
                 v.push(h("LT/RT", "Tourner"));
+                v.push(h("Start", "Vue"));
+                v.push(h("Select", "Annuler"));
                 v.push(h("LB/RB", "Catégorie"));
                 v.push(h("Y", "Enregistrer"));
                 v.push(h("B", "Mii"));
@@ -803,6 +1071,8 @@ impl App {
                     _ => {}
                 }
                 v.push(h("LT/RT", "Tourner"));
+                v.push(h("Start", "Vue"));
+                v.push(h("Select", "Annuler"));
                 v.push(h("LB/RB", "Catégorie"));
                 v.push(h("Y", "Enregistrer"));
                 v.push(h("B", "Retour"));
@@ -819,12 +1089,22 @@ impl App {
         // Drawings: the list's heads, the Mii being edited, its thumbnails.
         let miis = self.mii.miis.clone();
         for m in &miis {
-            self.mii_want(m, THUMB, 0);
+            self.mii_want(m, THUMB, 0, 0);
+        }
+        // The camera follows the category: whole Mii for Profil, the head
+        // for the face.
+        if self.mii.sel.is_some() && self.mii.cam_cat != Some(self.mii.cat) {
+            if self.mii.cam_cat.is_some() {
+                self.mii_cam(if self.mii.cat == 0 { 2 } else { 0 });
+            } else {
+                self.mii.cam = if self.mii.cat == 0 { 2 } else { 0 };
+            }
+            self.mii.cam_cat = Some(self.mii.cat);
         }
         let cur = self.mii_cur().cloned();
         let shown = self.mii_shown();
         if let Some(m) = &shown {
-            self.mii_want(m, PREVIEW, self.mii.yaw);
+            self.mii_want(m, PREVIEW, self.mii.yaw, self.mii.cam);
         }
         if cur.is_some() {
             for &(_, k) in self.mii_cats() {
@@ -836,7 +1116,7 @@ impl App {
         let m = &self.mii;
         let mut cards = vec![MiiCard { name: "Nouveau Mii".into(), add: true, ..Default::default() }];
         for (i, x) in m.miis.iter().enumerate() {
-            let img = m.heads.get(&key(x, THUMB, 0)).cloned();
+            let img = m.heads.get(&key(x, THUMB, 0, 0)).cloned();
             cards.push(MiiCard {
                 name: x["name"].as_str().unwrap_or("Mii").into(),
                 has_image: img.is_some(),
@@ -853,14 +1133,45 @@ impl App {
         ui.set_mii_cat(m.cat as i32);
         ui.set_mii_row(m.row as i32);
         ui.set_mii_rows_scroll(m.rows_scroll);
+        let target = shown.as_ref().and_then(|c| m.heads.get(&key(c, PREVIEW, m.yaw, m.cam))).cloned();
+        let last = ui.get_mii_has_preview().then(|| ui.get_mii_preview());
+        // Camera glide: the picture shown grows or shrinks to the new framing,
+        // then the new drawing replaces it.
+        let glide = match m.cam_from {
+            Some((_, true)) if target.is_some() => None,
+            Some((from, _)) if last.is_some() => Some(from),
+            _ => None,
+        };
+        if glide.is_none() && m.cam_from.is_some() && (target.is_some() || last.is_none()) {
+            self.mii.cam_from = None;
+        }
+        let m = &self.mii;
         let (preview, busy) = match &cur {
-            Some(_) => match shown.as_ref().and_then(|c| m.heads.get(&key(c, PREVIEW, m.yaw))) {
-                Some(i) => (Some(i.clone()), false),
+            Some(_) if glide.is_some() => (last, true),
+            Some(_) => match target {
+                Some(i) => (Some(i), false),
                 // While the new drawing comes, the last one of this Mii stays.
-                None => (ui.get_mii_has_preview().then(|| ui.get_mii_preview()), true),
+                None => (last, true),
             },
             None => (None, false),
         };
+        match glide {
+            Some(from) => {
+                let (v0, b0) = VIEWS[from];
+                let (v1, b1) = VIEWS[m.cam];
+                ui.set_mii_zoom(v0 / v1);
+                ui.set_mii_zoom_top(((b0 + v0) - (b1 + v1)) / v0);
+                ui.set_mii_zoom_anim(true);
+            }
+            None => {
+                ui.set_mii_zoom_anim(false);
+                ui.set_mii_zoom(1.0);
+                ui.set_mii_zoom_top(0.0);
+            }
+        }
+        ui.set_mii_cam(m.cam as i32);
+        ui.set_mii_mouse(m.mouse);
+        ui.set_mii_can_undo(!m.undo.is_empty());
         ui.set_mii_has_preview(preview.is_some());
         ui.set_mii_preview(preview.unwrap_or_default());
         ui.set_mii_busy(busy);
@@ -875,10 +1186,13 @@ impl App {
             None => String::new(),
         };
         ui.set_mii_confirm(confirm.into());
+        let labels: Vec<SharedString> = self.mii_confirm_buttons().into_iter().map(|(l, _)| l.into()).collect();
+        ui.set_mii_confirm_labels(ModelRc::new(VecModel::from(labels)));
         ui.set_mii_kb_open(m.kb.is_some());
         ui.set_mii_kb_focus(m.kb.map(|k| k as i32).unwrap_or(-1));
         let keys: Vec<KbKey> = keyboard(m.kb_shift).into_iter().map(|(l, r, c, w)| KbKey { label: l.into(), row: r, col: c, w }).collect();
         ui.set_mii_kb_keys(ModelRc::new(VecModel::from(keys)));
+        ui.set_mii_romm_busy(m.romm_busy);
         ui.set_mii_can_save(!m.saving && (m.dirty.iter().any(|d| *d) || !m.deleted.is_empty()));
         let mut rows = Vec::new();
         let mut y = 0.0;
@@ -927,6 +1241,17 @@ impl App {
         if cur.is_none() {
             rows.clear();
         }
-        ui.set_mii_rows(ModelRc::new(VecModel::from(rows)));
+        // Changed in place: rebuilding the rows would drop a slider the mouse holds.
+        let cur = ui.get_mii_rows();
+        match cur.as_any().downcast_ref::<VecModel<MRow>>() {
+            Some(vm) if vm.row_count() == rows.len() => {
+                for (i, r) in rows.into_iter().enumerate() {
+                    if vm.row_data(i).as_ref() != Some(&r) {
+                        vm.set_row_data(i, r);
+                    }
+                }
+            }
+            _ => ui.set_mii_rows(ModelRc::new(VecModel::from(rows))),
+        }
     }
 }

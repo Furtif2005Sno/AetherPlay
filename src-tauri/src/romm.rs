@@ -334,6 +334,40 @@ impl Client {
         self.json(url).await
     }
 
+    /// Every platform of the server, as RomM gives them (id, slug, name…).
+    pub async fn platforms(&self) -> Result<Vec<serde_json::Value>, String> {
+        self.json(self.url(&["api", "platforms"])).await
+    }
+
+    /// A small firmware file, whole in memory.
+    pub async fn firmware_content(&self, fw: &Firmware) -> Result<Vec<u8>, String> {
+        let url = self.url(&["api", "firmware", &fw.id.to_string(), "content", &fw.file_name]);
+        Ok(self.send(self.get(url)).await?.bytes().await.map_err(err)?.to_vec())
+    }
+
+    /// Adds files to a platform's Firmware / BIOS.
+    pub async fn upload_firmware(&self, platform_id: u64, files: Vec<(String, Vec<u8>)>) -> Result<(), String> {
+        let mut url = self.url(&["api", "firmware"]);
+        url.query_pairs_mut().append_pair("platform_id", &platform_id.to_string());
+        let mut form = reqwest::multipart::Form::new();
+        for (name, data) in files {
+            form = form.part("files", reqwest::multipart::Part::bytes(data).file_name(name));
+        }
+        let req = self.http.post(url).basic_auth(&self.user, Some(&self.pass)).multipart(form);
+        self.send(req).await.map(|_| ())
+    }
+
+    /// Removes firmware files, from RomM's list and from its disk.
+    pub async fn delete_firmware(&self, ids: &[u64]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let req = self
+            .json_request(reqwest::Method::POST, &["api", "firmware", "delete"])
+            .json(&serde_json::json!({ "firmware": ids, "delete_from_fs": ids }));
+        self.send(req).await.map(|_| ())
+    }
+
     /// Streams a firmware file to `dest`.
     pub async fn download_firmware(
         &self,
