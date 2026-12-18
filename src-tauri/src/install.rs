@@ -462,7 +462,9 @@ mod nightly_tests {
         assert_eq!(split_id("eden@nightly"), ("eden", true));
         assert_eq!(split_id("eden"), ("eden", false));
         let ids = installable();
-        for id in ["eden", "azahar", "dolphin"] {
+        // Linux: Dolphin comes from Flathub, without a nightly.
+        let with_nightly: &[&str] = if cfg!(target_os = "linux") { &["eden", "azahar"] } else { &["eden", "azahar", "dolphin"] };
+        for id in with_nightly {
             assert!(ids.contains(&format!("{id}{NIGHTLY}")), "{id}");
         }
         assert!(!ids.contains(&format!("eglantine{NIGHTLY}")));
