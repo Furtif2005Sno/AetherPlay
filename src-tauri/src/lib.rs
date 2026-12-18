@@ -51,6 +51,7 @@ struct Settings {
     configured: bool,
     emulator_paths: HashMap<String, String>,
     platform_emulators: HashMap<String, String>,
+    emulator_channels: HashMap<String, String>,
     save_dirs: HashMap<String, String>,
     fullscreen: bool,
     quit_combo: bool,
@@ -75,6 +76,7 @@ fn get_settings(app: AppHandle) -> Settings {
         username: cfg.username,
         emulator_paths: cfg.emulator_paths,
         platform_emulators: cfg.platform_emulators,
+        emulator_channels: cfg.emulator_channels,
         save_dirs: cfg.save_dirs,
         fullscreen: cfg.fullscreen,
         quit_combo: cfg.quit_combo,
@@ -188,15 +190,61 @@ struct GameEmuSettings {
 #[tauri::command]
 async fn game_settings(app: AppHandle, rom_id: u64, platform: String) -> Result<GameEmuSettings, String> {
     let cfg = config::load(&app);
+    let paths = cfg.paths_for(None);
     let emulators = emulators::catalog()
         .iter()
         .filter(|e| e.platforms.contains(&platform))
-        .filter(|e| cfg.emulator_paths.get(&e.id).is_some_and(|p| !p.is_empty()))
+        .filter(|e| paths.get(&e.id).is_some_and(|p| !p.is_empty()))
         .map(|e| (e.id.clone(), e.name.clone()))
         .collect();
     let console_emulator =
-        emulators::resolve(&platform, &cfg.emulator_paths, &cfg.platform_emulators).map(|(e, _)| e.name.clone());
+        emulators::resolve(&platform, &paths, &cfg.platform_emulators).map(|(e, _)| e.name.clone());
     Ok(GameEmuSettings { settings: cfg.games.get(&rom_id.to_string()).cloned().unwrap_or_default(), emulators, console_emulator })
+}
+
+/// The game's emulator when it has both versions installed:
+/// `{ emulator, name, nightly }` (`nightly`: the version this game uses).
+/// None when there is no choice to make.
+pub(crate) fn game_channel(app: AppHandle, rom_id: u64, platform: String) -> Option<Value> {
+    let cfg = config::load(&app);
+    let game = cfg.games.get(&rom_id.to_string());
+    let mut preferred = cfg.platform_emulators.clone();
+    if let Some(id) = game.and_then(|g| g.emulator.clone()) {
+        preferred.insert(platform.clone(), id);
+    }
+    let paths = cfg.paths_for(None);
+    let (emu, _) = emulators::resolve(&platform, &paths, &preferred)?;
+    let installed = |id: &str| cfg.emulator_paths.get(id).is_some_and(|p| !p.is_empty());
+    if !installed(&emu.id) || !installed(&format!("{}{}", emu.id, install::NIGHTLY)) {
+        return None;
+    }
+    Some(json!({ "emulator": emu.id, "name": emu.name, "nightly": cfg.wants_nightly(&emu.id, game) }))
+}
+
+/// Version of its emulator for one game: "stable", "nightly", or None (the
+/// emulator's default).
+pub(crate) fn set_game_channel(app: AppHandle, rom_id: u64, channel: Option<String>) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    let key = rom_id.to_string();
+    let mut game = cfg.games.get(&key).cloned().unwrap_or_default();
+    game.channel = channel.filter(|c| c == "stable" || c == "nightly");
+    if game.is_empty() {
+        cfg.games.remove(&key);
+    } else {
+        cfg.games.insert(key, game);
+    }
+    config::save(&app, &cfg)
+}
+
+/// Version an emulator uses by default when both are installed.
+pub(crate) fn set_emulator_channel(app: AppHandle, id: String, nightly: bool) -> Result<(), String> {
+    let mut cfg = config::load(&app);
+    if nightly {
+        cfg.emulator_channels.insert(id, "nightly".into());
+    } else {
+        cfg.emulator_channels.remove(&id);
+    }
+    config::save(&app, &cfg)
 }
 
 #[tauri::command]
@@ -213,13 +261,15 @@ fn set_game_settings(app: AppHandle, rom_id: u64, settings: config::GameSettings
 /// Starts the game's emulator alone, to change its own settings (yuzu-family
 /// emulators keep per-game settings: right click on the game > Properties).
 #[tauri::command]
-fn open_emulator(app: AppHandle, platform: String, emulator: Option<String>) -> Result<String, String> {
+fn open_emulator(app: AppHandle, platform: String, emulator: Option<String>, rom_id: Option<u64>) -> Result<String, String> {
     let cfg = config::load(&app);
     let mut preferred = cfg.platform_emulators.clone();
     if let Some(id) = emulator {
         preferred.insert(platform.clone(), id);
     }
-    let (emu, exe) = emulators::resolve(&platform, &cfg.emulator_paths, &preferred)
+    // The version the game uses (stable or nightly).
+    let paths = cfg.paths_for(rom_id.and_then(|id| cfg.games.get(&id.to_string())));
+    let (emu, exe) = emulators::resolve(&platform, &paths, &preferred)
         .ok_or_else(|| format!("Aucun émulateur configuré pour « {platform} »"))?;
     if cfg.emu_europe_fr
         && let Ok(vars) = path_vars(&app)
@@ -922,7 +972,9 @@ async fn launch(app: AppHandle, rom_id: u64, fullscreen: bool) -> Result<LaunchR
             preferred.insert(rom.platform_slug.clone(), id.to_string());
         }
     }
-    let (emu, exe) = emulators::resolve(&rom.platform_slug, &cfg.emulator_paths, &preferred)
+    // The version chosen for this game (stable or nightly), when both are installed.
+    let paths = cfg.paths_for(Some(&game));
+    let (emu, exe) = emulators::resolve(&rom.platform_slug, &paths, &preferred)
         .ok_or_else(|| fail("no-emulator-configured", format!("Aucun émulateur configuré pour « {} »", rom.platform_slug)))?;
     let net_kind = netplay::kind_for(&emu.id, emu.core(&rom.platform_slug).is_some(), !emu.config_ini.is_empty());
     if remote.is_some() && net_kind.is_none() {
@@ -1699,7 +1751,7 @@ fn native_platform_support(app: AppHandle, queries: Vec<Value>) -> HashMap<Strin
         .iter()
         .filter_map(|q| q["platformSlug"].as_str())
         .map(|slug| {
-            let answer = match emulators::resolve(slug, &cfg.emulator_paths, &cfg.platform_emulators) {
+            let answer = match emulators::resolve(slug, &cfg.paths_for(None), &cfg.platform_emulators) {
                 Some((emu, _)) => json!({ "supported": true, "emulator": emu.name }),
                 None if emulators::catalog().iter().any(|e| e.platforms.iter().any(|p| p == slug)) => {
                     json!({ "supported": false, "reason": "no-emulator-configured" })
@@ -2017,7 +2069,8 @@ pub(crate) fn controls_layout(app: AppHandle, rom_id: u64, platform: String) -> 
     if let Some(id) = cfg.games.get(&rom_id.to_string()).and_then(|g| g.emulator.clone()) {
         preferred.insert(platform.clone(), id);
     }
-    let (emu, _) = emulators::resolve(&platform, &cfg.emulator_paths, &preferred)?;
+    let paths = cfg.paths_for(None);
+    let (emu, _) = emulators::resolve(&platform, &paths, &preferred)?;
     let items = controls::layout(&emu.id, emu.core(&platform), &platform, cfg.wii_auto)?;
     let items: Vec<Value> = items.iter().map(|(c, l)| json!({ "ctl": c, "label": l })).collect();
     Some(json!({ "emulator": emu.name, "items": items }))
@@ -2028,7 +2081,8 @@ pub(crate) fn controls_layout(app: AppHandle, rom_id: u64, platform: String) -> 
 #[tauri::command]
 fn netplay_support(app: AppHandle, platform: String) -> Option<Value> {
     let cfg = config::load(&app);
-    let (emu, _) = emulators::resolve(&platform, &cfg.emulator_paths, &cfg.platform_emulators)?;
+    let paths = cfg.paths_for(None);
+    let (emu, _) = emulators::resolve(&platform, &paths, &cfg.platform_emulators)?;
     let kind = netplay::kind_for(&emu.id, emu.core(&platform).is_some(), !emu.config_ini.is_empty())?;
     Some(json!({ "kind": kind.id(), "automatic": kind.automatic(), "emulator": emu.name }))
 }

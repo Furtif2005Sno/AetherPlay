@@ -15,6 +15,10 @@ pub struct Config {
     /// Platform slug -> preferred emulator id (otherwise catalog order).
     #[serde(default)]
     pub platform_emulators: HashMap<String, String>,
+    /// Emulator id -> version used by default when both are installed
+    /// ("nightly"; absent = the stable one).
+    #[serde(default)]
+    pub emulator_channels: HashMap<String, String>,
     /// Emulator id -> save folder overriding the catalog default.
     #[serde(default)]
     pub save_dirs: HashMap<String, String>,
@@ -101,11 +105,43 @@ pub struct GameSettings {
     /// Extra command-line options, placed before the emulator's own.
     #[serde(default)]
     pub args: String,
+    /// Version of its emulator for this game ("stable" or "nightly"):
+    /// None = the emulator's default.
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 impl GameSettings {
     pub fn is_empty(&self) -> bool {
-        self.emulator.is_none() && self.fullscreen.is_none() && self.args.trim().is_empty()
+        self.emulator.is_none() && self.fullscreen.is_none() && self.args.trim().is_empty() && self.channel.is_none()
+    }
+}
+
+impl Config {
+    /// Whether `emulator` runs its nightly build (for `game`, if given):
+    /// the game's choice, else the emulator's default.
+    pub fn wants_nightly(&self, emulator: &str, game: Option<&GameSettings>) -> bool {
+        match game.and_then(|g| g.channel.as_deref()) {
+            Some(c) => c == "nightly",
+            None => self.emulator_channels.get(emulator).is_some_and(|c| c == "nightly"),
+        }
+    }
+
+    /// The emulator paths with each nightly build standing in for its
+    /// stable one when it is the version wanted (or the only one installed).
+    pub fn paths_for(&self, game: Option<&GameSettings>) -> HashMap<String, String> {
+        let mut paths = self.emulator_paths.clone();
+        for (id, exe) in &self.emulator_paths {
+            let Some(base) = id.strip_suffix(crate::install::NIGHTLY) else { continue };
+            if exe.is_empty() {
+                continue;
+            }
+            let stable = paths.get(base).is_some_and(|p| !p.is_empty());
+            if !stable || self.wants_nightly(base, game) {
+                paths.insert(base.to_string(), exe.clone());
+            }
+        }
+        paths
     }
 }
 
@@ -120,6 +156,7 @@ impl Default for Config {
             username: String::new(),
             emulator_paths: HashMap::new(),
             platform_emulators: HashMap::new(),
+            emulator_channels: HashMap::new(),
             save_dirs: HashMap::new(),
             fullscreen: false,
             quit_combo: true,
@@ -280,4 +317,40 @@ fn clear_password_os(user: &str) {
 #[cfg(target_os = "linux")]
 fn get_password_os(user: &str) -> Option<String> {
     read_credentials().remove(user)
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+
+    fn cfg() -> Config {
+        let mut c = Config::default();
+        c.emulator_paths.insert("eden".into(), "stable.exe".into());
+        c.emulator_paths.insert("eden@nightly".into(), "nightly.exe".into());
+        c
+    }
+
+    #[test]
+    fn stable_by_default() {
+        assert_eq!(cfg().paths_for(None)["eden"], "stable.exe");
+    }
+
+    #[test]
+    fn emulator_default_then_game_choice() {
+        let mut c = cfg();
+        c.emulator_channels.insert("eden".into(), "nightly".into());
+        assert_eq!(c.paths_for(None)["eden"], "nightly.exe");
+        let game = GameSettings { channel: Some("stable".into()), ..Default::default() };
+        assert_eq!(c.paths_for(Some(&game))["eden"], "stable.exe");
+        c.emulator_channels.clear();
+        let game = GameSettings { channel: Some("nightly".into()), ..Default::default() };
+        assert_eq!(c.paths_for(Some(&game))["eden"], "nightly.exe");
+    }
+
+    #[test]
+    fn nightly_alone() {
+        let mut c = cfg();
+        c.emulator_paths.remove("eden");
+        assert_eq!(c.paths_for(None)["eden"], "nightly.exe");
+    }
 }

@@ -207,6 +207,7 @@ impl App {
     pub fn game_opened(&mut self) {
         let Some(slug) = self.game.as_ref().map(|d| d.game.platform_slug.clone()) else { return };
         self.controls_fetch();
+        self.channel_fetch(false);
         if self.soc.net_support.contains_key(&slug) || !self.engine_ok {
             return;
         }
@@ -267,6 +268,7 @@ impl App {
             // Another emulator: other controls.
             app.gp.controls.remove(&id);
             app.controls_fetch();
+            app.channel_fetch(true);
             app.game_options_menu(focus);
         });
     }
@@ -409,7 +411,8 @@ impl App {
             SPick::GameOpen => {
                 let Some(slug) = self.game.as_ref().map(|d| d.game.platform_slug.clone()) else { return };
                 let emu = self.soc.game_set["settings"]["emulator"].clone();
-                call("open_emulator", json!({ "platform": slug, "emulator": emu }), |app, r| match r {
+                let rom = self.game.as_ref().map(|d| d.game.id);
+                call("open_emulator", json!({ "platform": slug, "emulator": emu, "romId": rom }), |app, r| match r {
                     Ok(n) => app.notify(&format!("{} ouvert", n.as_str().unwrap_or("Émulateur")), "Change ses réglages puis ferme-le.", 0),
                     Err(e) => app.notify("Émulateur", &e, 1),
                 });

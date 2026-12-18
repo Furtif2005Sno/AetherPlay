@@ -240,7 +240,10 @@ async fn call(app: AppHandle, name: &str, a: &Value) -> Result<Value, String> {
             let settings = serde_json::from_value(a["settings"].clone()).map_err(|e| e.to_string())?;
             crate::set_game_settings(app, a["romId"].as_u64().unwrap_or(0), settings).and_then(val)
         }
-        "open_emulator" => crate::open_emulator(app, s("platform"), opt("emulator")).and_then(val),
+        "open_emulator" => crate::open_emulator(app, s("platform"), opt("emulator"), a["romId"].as_u64()).and_then(val),
+        "game_channel" => val(crate::game_channel(app, a["romId"].as_u64().unwrap_or(0), s("platform"))),
+        "set_game_channel" => crate::set_game_channel(app, a["romId"].as_u64().unwrap_or(0), opt("channel")).and_then(val),
+        "set_emulator_channel" => crate::set_emulator_channel(app, s("id"), a["nightly"].as_bool().unwrap_or(false)).and_then(val),
         "netplay_users" => crate::netplay_users(app).await.and_then(val),
         "netplay_invites" => crate::netplay_invites(app).await.and_then(val),
         "netplay_support" => val(crate::netplay_support(app, s("platform"))),

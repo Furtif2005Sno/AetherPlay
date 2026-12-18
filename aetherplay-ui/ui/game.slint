@@ -58,6 +58,8 @@ export struct GameView {
     has-next: bool,
     remote: bool,
     has-controls: bool,
+    // "Eden : Nightly" when the game's emulator has both versions installed.
+    channel: string,
     cover: image,
     has-cover: bool,
 }
@@ -614,6 +616,18 @@ export component GamePage inherits Rectangle {
                 focused: root.f(1, root.view.remote ? 2 : 1);
                 clicked => { root.clicked(1, root.view.remote ? 2 : 1); }
                 hovered => { root.hovered(1, root.view.remote ? 2 : 1); }
+            }
+        }
+        // Stable / nightly build of the game's emulator (A or click switches).
+        if root.view.channel != "": Mid {
+            property <int> idx: 1 + (root.view.remote ? 1 : 0) + (root.view.has-controls ? 1 : 0);
+            IconPill {
+                h: 36px;
+                icon: "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M12,4A8,8 0 0,1 20,12A8,8 0 0,1 12,20V4Z";
+                text: root.view.channel;
+                focused: root.f(1, parent.idx);
+                clicked => { root.clicked(1, parent.idx); }
+                hovered => { root.hovered(1, parent.idx); }
             }
         }
     }

@@ -78,6 +78,8 @@ pub enum EmuOp {
     ImportSave,
     PickSaves,
     DefaultSaves,
+    /// The nightly build is used by default (true) or the stable one.
+    Channel(bool),
 }
 
 #[derive(Clone)]
@@ -329,7 +331,7 @@ fn qr_image(text: &str) -> Option<slint::Image> {
 }
 
 /// Runs an engine command off the UI thread, then `then` on it.
-fn call(name: &'static str, args: Value, then: impl FnOnce(&mut App, Result<Value, String>) + Send + 'static) {
+pub(crate) fn call(name: &'static str, args: Value, then: impl FnOnce(&mut App, Result<Value, String>) + Send + 'static) {
     rt().spawn(async move {
         let r = engine::call(name, args).await;
         post(move |app| then(app, r));
@@ -1474,6 +1476,22 @@ impl App {
         if installed {
             items.push(("Retirer".into(), Pick::Emu(id.into(), EmuOp::Remove)));
         }
+        // Nightly build, installed beside the stable one (recent games).
+        let nid = format!("{id}@nightly");
+        let has_nightly = self.set.settings["emulator_paths"][&nid].is_string();
+        let busy = self.set.installs.get(&nid).is_some_and(|t| t.ends_with('%') || t.ends_with('…'));
+        if self.set.installable.iter().any(|i| *i == nid) && !busy {
+            let label = if has_nightly { "Mettre à jour la nightly" } else { "Installer aussi la nightly (version de développement)" };
+            items.push((label.into(), Pick::Emu(nid.clone(), EmuOp::Install)));
+        }
+        if has_nightly {
+            if installed {
+                let nightly = self.set.settings["emulator_channels"][id] == "nightly";
+                let label = format!("Version par défaut : {}", if nightly { "Nightly" } else { "Stable" });
+                items.push((label, Pick::Emu(id.into(), EmuOp::Channel(!nightly))));
+            }
+            items.push(("Retirer la nightly".into(), Pick::Emu(nid, EmuOp::Remove)));
+        }
         self.open_picker(name, items, 0);
     }
 
@@ -1526,7 +1544,12 @@ impl App {
     }
 
     fn emulator_op(&mut self, id: String, op: EmuOp) {
-        let name = self.set.catalog.iter().find(|e| e["id"] == id.as_str()).and_then(|e| e["name"].as_str()).unwrap_or(&id).to_string();
+        let (base, nightly) = match id.strip_suffix("@nightly") {
+            Some(b) => (b, true),
+            None => (id.as_str(), false),
+        };
+        let name = self.set.catalog.iter().find(|e| e["id"] == base).and_then(|e| e["name"].as_str()).unwrap_or(base).to_string();
+        let name = if nightly { format!("{name} nightly") } else { name };
         match op {
             EmuOp::Install => {
                 self.set.installs.insert(id.clone(), "Installation…".into());
@@ -1546,6 +1569,12 @@ impl App {
                 });
             }
             EmuOp::Remove => call("set_emulator_path", json!({ "id": id, "path": null }), reload),
+            EmuOp::Channel(nightly) => call("set_emulator_channel", json!({ "id": id, "nightly": nightly }), move |app, r| {
+                if r.is_ok() {
+                    app.set.notice = format!("{name} : {} par défaut. Chaque jeu peut changer sur sa fiche.", if nightly { "nightly" } else { "stable" });
+                }
+                reload(app, r);
+            }),
             EmuOp::DefaultSaves => call("set_save_dir", json!({ "id": id, "path": null }), reload),
             EmuOp::PickExe => {
                 let title = format!("Exécutable de {name}");

@@ -41,11 +41,21 @@ struct OsSource {
     /// Linux: install the Flatpak (catalog `flatpak` id) rather than this source.
     #[serde(default)]
     prefer_flatpak: bool,
+    /// Download links are in the release notes, not in its files
+    /// (Eden's nightly repository).
+    #[serde(default)]
+    body_links: bool,
+    /// Where the nightly (development) build comes from, installed beside
+    /// the stable one as `<id>@nightly`.
+    #[serde(default)]
+    nightly: Option<Box<OsSource>>,
 }
 
 #[derive(Deserialize)]
 struct Release {
     prerelease: bool,
+    #[serde(default)]
+    body: Option<String>,
     assets: Vec<Asset>,
 }
 
@@ -58,14 +68,39 @@ struct Asset {
 static SOURCES: LazyLock<HashMap<String, Source>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../sources.json")).expect("sources.json invalide"));
 
+/// Suffix of the id of an emulator's nightly build (`eden@nightly`).
+pub const NIGHTLY: &str = "@nightly";
+
+/// `eden@nightly` -> ("eden", true); `eden` -> ("eden", false).
+pub fn split_id(id: &str) -> (&str, bool) {
+    match id.strip_suffix(NIGHTLY) {
+        Some(base) => (base, true),
+        None => (id, false),
+    }
+}
+
+/// The source of `id` on this OS (its nightly one for `<id>@nightly`).
+fn os_source(id: &str) -> Option<&'static OsSource> {
+    let (base, nightly) = split_id(id);
+    let src = SOURCES.get(base)?.per_os.get(CURRENT_OS)?;
+    if nightly { src.nightly.as_deref() } else { Some(src) }
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 /// Emulator ids that can be installed automatically on this OS.
 pub fn installable() -> Vec<String> {
-    let mut ids: Vec<String> =
-        SOURCES.iter().filter(|(_, s)| s.per_os.contains_key(CURRENT_OS)).map(|(k, _)| k.clone()).collect();
+    let mut ids: Vec<String> = Vec::new();
+    for (k, s) in SOURCES.iter() {
+        if let Some(os) = s.per_os.get(CURRENT_OS) {
+            ids.push(k.clone());
+            if os.nightly.is_some() {
+                ids.push(format!("{k}{NIGHTLY}"));
+            }
+        }
+    }
     if cfg!(target_os = "linux") && flatpak_available() {
         for e in crate::emulators::catalog() {
             if e.flatpak.is_some() && !ids.contains(&e.id) {
@@ -133,6 +168,26 @@ async fn locate(src: &OsSource) -> Result<(String, String), String> {
         _ => return Err("Source invalide".into()),
     };
     let skip = Regex::new(r"(?i)dbg|debug|symbols|\.pdb|\.sha\d*|\.sig$").expect("regex");
+    if src.body_links {
+        let links = Regex::new(r"https?://[^\s)\]\x22'<>]+").expect("regex");
+        let releases: Vec<Release> = http()
+            .get(api)
+            .send()
+            .await
+            .map_err(err)?
+            .error_for_status()
+            .map_err(|e| format!("Releases ({repo}) : {e}"))?
+            .json()
+            .await
+            .map_err(err)?;
+        return releases
+            .iter()
+            .filter(|r| src.prerelease || !r.prerelease)
+            .filter_map(|r| r.body.as_deref())
+            .find_map(|b| links.find_iter(b).map(|m| m.as_str()).find(|u| pattern.is_match(u)))
+            .map(|u| (u.to_string(), u.rsplit('/').next().unwrap_or("download").to_string()))
+            .ok_or_else(|| format!("Aucun fichier compatible dans les releases de {repo}"));
+    }
     let releases: Vec<Release> = http()
         .get(api)
         .send()
@@ -266,23 +321,27 @@ pub async fn install(
     prefer_flatpak: bool,
     progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
-    let os_src = SOURCES.get(id).and_then(|s| s.per_os.get(CURRENT_OS));
+    let (base, nightly) = split_id(id);
+    let os_src = os_source(id);
     // Linux: Flathub when asked (or for emulators without another source).
+    // Nightly builds never come from Flathub.
     if cfg!(target_os = "linux")
+        && !nightly
         && let Some(app) = crate::emulators::catalog().iter().find(|e| e.id == id).and_then(|e| e.flatpak.clone())
         && (prefer_flatpak || os_src.is_none_or(|s| s.prefer_flatpak))
         && flatpak_available()
     {
         return install_flatpak(&app).await;
     }
-    let source = SOURCES.get(id).ok_or("Installation automatique indisponible")?;
+    let source = SOURCES.get(base).ok_or("Installation automatique indisponible")?;
     let os_src = os_src.ok_or("Indisponible sur ce système")?;
     let (url, name) = locate(os_src).await?;
 
-    let dir = root.join(id);
+    // The nightly gets its own folder: the stable one stays as it is.
+    let dir = root.join(id.replace('@', "-"));
     let _ = tokio::fs::remove_dir_all(&dir).await;
     tokio::fs::create_dir_all(&dir).await.map_err(err)?;
-    let archive = root.join(format!("{id}-{name}"));
+    let archive = root.join(format!("{}-{name}", id.replace('@', "-")));
     download(&url, &archive, progress).await?;
 
     let (a, n, d, exe) = (archive.clone(), name.clone(), dir.clone(), source.exe.clone());
@@ -322,6 +381,8 @@ pub async fn install_vigem(dir: &Path) -> Result<(), String> {
         forgejo: None,
         page: None,
         prefer_flatpak: false,
+        body_links: false,
+        nightly: None,
     };
     let (url, name) = locate(&src).await?;
     tokio::fs::create_dir_all(dir).await.map_err(err)?;
@@ -389,5 +450,44 @@ mod tests {
             println!("{id}: {res:?}");
             assert!(res.is_ok_and(|p| p.exists()), "{id} failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod nightly_tests {
+    use super::*;
+
+    #[test]
+    fn nightly_ids() {
+        assert_eq!(split_id("eden@nightly"), ("eden", true));
+        assert_eq!(split_id("eden"), ("eden", false));
+        let ids = installable();
+        for id in ["eden", "azahar", "dolphin"] {
+            assert!(ids.contains(&format!("{id}{NIGHTLY}")), "{id}");
+        }
+        assert!(!ids.contains(&format!("eglantine{NIGHTLY}")));
+    }
+
+    /// Network: every nightly (and the stable Dolphin) source finds a file.
+    #[tokio::test]
+    #[ignore]
+    async fn nightly_sources_found() {
+        for id in ["eden@nightly", "azahar@nightly", "dolphin@nightly", "dolphin"] {
+            let (url, name) = locate(os_source(id).expect(id)).await.expect(id);
+            println!("{id}: {name} <- {url}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod nightly_install_test {
+    /// Network: installs Eden's nightly into `AETHERPLAY_TEST_DIR`.
+    #[tokio::test]
+    #[ignore]
+    async fn install_eden_nightly() {
+        let root = std::path::PathBuf::from(std::env::var("AETHERPLAY_TEST_DIR").expect("AETHERPLAY_TEST_DIR"));
+        let exe = super::install("eden@nightly", &root, false, |_, _| {}).await.expect("install");
+        println!("exe: {}", exe.display());
+        assert!(exe.ends_with("eden.exe") && exe.starts_with(root.join("eden-nightly")));
     }
 }

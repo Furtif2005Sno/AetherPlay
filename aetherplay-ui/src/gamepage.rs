@@ -4,7 +4,7 @@
 //! 3 tab content (scrolls). LB / RB switch tabs, LT / RT the game.
 
 use super::*;
-use crate::settings::Pick;
+use crate::settings::{call, Pick};
 use serde_json::json;
 
 pub const TABS: i32 = 6;
@@ -51,6 +51,9 @@ pub struct State {
     pub key: String,
     /// Controls layout per game (None: not known for sure), from the engine.
     pub controls: HashMap<u64, Option<Value>>,
+    /// Version choice per game (None: its emulator has one version only),
+    /// from the engine: `{ name, nightly }`.
+    pub channel: HashMap<u64, Option<Value>>,
     /// "Commandes" opened by hand.
     pub controls_open: bool,
     /// Game whose launch-time controls were closed (B): not shown again
@@ -215,10 +218,45 @@ impl App {
         self.soc.net_support.get(&slug).is_some_and(|s| s.is_some())
     }
 
+    /// The open game's emulator has a stable and a nightly build:
+    /// (its name, the nightly is used).
+    pub fn gp_channel(&self) -> Option<(String, bool)> {
+        let c = self.game.as_ref().and_then(|d| self.gp.channel.get(&d.game.id))?.as_ref()?;
+        Some((c["name"].as_str().unwrap_or_default().to_string(), c["nightly"].as_bool().unwrap_or(false)))
+    }
+
+    /// Asks the engine whether the open game can choose its emulator's version.
+    pub fn channel_fetch(&mut self, force: bool) {
+        let Some((id, slug)) = self.game.as_ref().map(|d| (d.game.id, d.game.platform_slug.clone())) else { return };
+        if (!force && self.gp.channel.contains_key(&id)) || !self.engine_ok {
+            return;
+        }
+        call("game_channel", json!({ "romId": id, "platform": slug }), move |app, r| {
+            app.gp.channel.insert(id, r.ok().filter(|v| !v.is_null()));
+            app.gp.rev += 1;
+            app.render();
+        });
+    }
+
+    /// Stable <-> nightly for the open game.
+    fn channel_toggle(&mut self) {
+        let Some(id) = self.game.as_ref().map(|d| d.game.id) else { return };
+        let Some((name, nightly)) = self.gp_channel() else { return };
+        let channel = if nightly { "stable" } else { "nightly" };
+        call("set_game_channel", json!({ "romId": id, "channel": channel }), move |app, r| match r {
+            Ok(_) => {
+                let label = if nightly { "stable" } else { "nightly" };
+                app.notify(&format!("{name} {label}"), "Ce jeu se lancera avec cette version.", 0);
+                app.channel_fetch(true);
+            }
+            Err(e) => app.notify("Version de l'émulateur", &e, 1),
+        });
+    }
+
     fn row_len(&self, row: i32) -> i32 {
         match row {
             0 => 7,
-            1 => 1 + self.gp_remote() as i32 + self.has_controls() as i32,
+            1 => 1 + self.gp_remote() as i32 + self.has_controls() as i32 + self.gp_channel().is_some() as i32,
             _ => 1,
         }
     }
@@ -487,6 +525,9 @@ impl App {
             }
             (1, 0) if self.gp_remote() => self.remote_menu(),
             (1, i) if i == self.gp_remote() as i32 => self.game_options(),
+            (1, i) if self.gp_channel().is_some() && i == 1 + self.gp_remote() as i32 + self.has_controls() as i32 => {
+                self.channel_toggle()
+            }
             (1, _) => {
                 self.gp.controls_open = true;
                 self.render_controls();
@@ -595,8 +636,9 @@ impl App {
         let (prev, next) = (self.gp_neighbor(-1).is_some(), self.gp_neighbor(1).is_some());
         let remote = self.gp_remote();
         let has_controls = self.has_controls();
+        let channel = self.gp_channel().map(|(n, nightly)| format!("{n} : {}", if nightly { "Nightly" } else { "Stable" })).unwrap_or_default();
         let loaded_shots = shots.iter().filter(|s| s.is_some()).count();
-        let key = format!("{}:{}:{}:{}:{}:{}{}{}", game.id, self.gp.rev, extra.loaded, cover.is_some(), loaded_shots, icon.is_some() as u8, prev as u8, next as u8 + 2 * remote as u8 + 4 * has_controls as u8);
+        let key = format!("{}:{}:{}:{}:{}:{}{}{}", game.id, self.gp.rev, extra.loaded, cover.is_some(), loaded_shots, icon.is_some() as u8, prev as u8, next as u8 + 2 * remote as u8 + 4 * has_controls as u8) + &channel;
         if key == self.gp.key {
             return;
         }
@@ -640,6 +682,7 @@ impl App {
             has_next: next,
             remote,
             has_controls,
+            channel: channel.into(),
             has_cover: cover.is_some(),
             cover: cover.unwrap_or_default(),
         };
