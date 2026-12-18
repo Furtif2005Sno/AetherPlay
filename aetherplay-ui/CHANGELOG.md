@@ -4,6 +4,15 @@ Chaque version commence par une ligne « ## x.y.z ». La section de la version
 installée est affichée une fois après la mise à jour (fenêtre « Nouveautés »)
 et toutes restent lisibles dans Réglages > À propos et mises à jour.
 
+## 1.0.12
+
+Émulateurs : la version nightly pour les jeux récents.
+
+- Eden, Azahar et Dolphin peuvent installer aussi leur version de développement (nightly), à côté de la stable : Réglages › Émulateurs › « Installer aussi la nightly ». Tes sauvegardes, clés et firmware sont partagés.
+- Quand les deux sont installées, la fiche du jeu affiche « Eden : Stable » : un clic (ou A) passe ce jeu sur la nightly, et il se lancera toujours avec.
+- La version par défaut se règle par émulateur dans Réglages.
+- L'installation de Dolphin marche de nouveau (son site bloquait les téléchargements automatiques).
+
 ## 1.0.11
 
 Éditeur de Mii : souris, corps et RomM.
